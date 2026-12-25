@@ -21,9 +21,13 @@ export function createMarketIntradayCapability(
     inputSchema: Type.Object({
       symbol: Type.String({ description: 'Stock symbol, e.g. AAPL.US', examples: ['AAPL.US'] }),
     }),
-    async execute(input, ctx) {
+    async execute(input, ctx, reportProvider) {
       const symbol = normalizeSymbol(input.symbol);
-      const data = await fetchers.getIntraday(symbol);
+      const fetched = fetchers.getIntradayResult
+        ? await fetchers.getIntradayResult(symbol, ctx?.signal)
+        : undefined;
+      const data = fetched?.data ?? await fetchers.getIntraday(symbol);
+      if (fetched) reportProvider?.(fetched.provenance);
       // IntradayData.timestamp is epoch SECONDS (see formatIntraday below);
       // provenance.marketTime is epoch MS everywhere else.
       const latest = data[data.length - 1];

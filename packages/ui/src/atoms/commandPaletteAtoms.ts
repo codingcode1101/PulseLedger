@@ -1,4 +1,5 @@
 import { atom } from 'jotai'
+import { DEFAULT_INSTRUMENT_CATALOG, getProviderSymbol } from '@finagent/core'
 import type { NavSection } from './workspaceAtoms'
 
 /**
@@ -86,6 +87,98 @@ const DEFAULT_LABELS: PaletteLabels = {
 
 /** Fully-qualified `CODE.MARKET` symbol (same markets as the Watchlist). */
 const SYMBOL_PATTERN = /^[A-Z0-9]{1,6}\.(US|HK|SG|SH|SZ|HAS)$/
+const CJK_PATTERN = /[\u4e00-\u9fff]/
+
+function hasCjk(value: string): boolean {
+  return CJK_PATTERN.test(value)
+}
+
+/**
+ * Infer a Folio `CODE.MARKET` symbol from a bare 6-digit China A-share code
+ * (`6xxxxx`/`5xxxxx`/`9xxxxx` → `.SH`, `0xxxxx`/`3xxxxx`/`1xxxxx` → `.SZ`).
+ */
+export function inferBareCnSymbol(raw: string): string | null {
+  const code = raw.trim()
+  if (!/^\d{6}$/.test(code)) return null
+  if (/^[569]/.test(code)) return `${code}.SH`
+  if (/^[0123]/.test(code)) return `${code}.SZ`
+  return null
+}
+
+export interface CatalogSymbolMatch {
+  symbol: string
+  name: string
+  keywords: string[]
+}
+
+/**
+ * Resolve Chinese company names / aliases (`茅台`, `腾讯`, `美团`) or numeric
+ * listing codes (`600519`, `0700`, `3690`) against `DEFAULT_INSTRUMENT_CATALOG`
+ * (+ 6-digit A-share prefix inference when not in the seed catalog).
+ */
+export function searchCatalogSymbols(raw: string): CatalogSymbolMatch[] {
+  const needle = raw.trim()
+  if (!needle) return []
+  const lower = needle.toLowerCase()
+  const isCjkQuery = hasCjk(needle)
+  const isNumericCode = /^\d{3,6}$/.test(needle)
+  if (!isCjkQuery && !isNumericCode) return []
+
+  const results: CatalogSymbolMatch[] = []
+  const seen = new Set<string>()
+
+  for (const inst of DEFAULT_INSTRUMENT_CATALOG) {
+    const folioSymbol =
+      getProviderSymbol(inst, 'longbridge') ?? `${inst.symbol}.${inst.market}`
+    const terms = [inst.symbol, folioSymbol, inst.name, ...(inst.nameAliases ?? [])]
+    const matched = terms.some((term) => {
+      const t = term.toLowerCase()
+      if (isCjkQuery) return t.includes(lower)
+      return t === lower || t.startsWith(lower)
+    })
+    if (matched && !seen.has(folioSymbol)) {
+      seen.add(folioSymbol)
+      results.push({
+        symbol: folioSymbol,
+        name: inst.name,
+        keywords: [inst.symbol, inst.name, ...(inst.nameAliases ?? [])],
+      })
+    }
+  }
+
+  const inferredCn = inferBareCnSymbol(needle)
+  if (inferredCn && !seen.has(inferredCn)) {
+    results.push({
+      symbol: inferredCn,
+      name: inferredCn,
+      keywords: [needle, inferredCn],
+    })
+  }
+
+  return results
+}
+
+/**
+ * Resolve a user-entered Watchlist query (`AAPL.US`, `600519.SH`, `600519`,
+ * `0700`, `茅台`, `腾讯`) into a normalized `CODE.MARKET` symbol, or `null`.
+ */
+export function resolveWatchlistSymbolInput(raw: string): string | null {
+  const direct = normalizeSymbolInput(raw)
+  if (direct) return direct
+  const catalog = searchCatalogSymbols(raw)
+  if (catalog.length > 0) return catalog[0].symbol
+  const lower = raw.trim().toLowerCase()
+  if (!lower) return null
+  // Exact English alias match for Watchlist add input (e.g. "Moutai", "CATL", "Tencent").
+  for (const inst of DEFAULT_INSTRUMENT_CATALOG) {
+    const names = [inst.name, ...(inst.nameAliases ?? [])].map((n) => n.toLowerCase())
+    if (names.includes(lower)) {
+      const sym = getProviderSymbol(inst, 'longbridge')
+      if (sym && SYMBOL_PATTERN.test(sym)) return sym
+    }
+  }
+  return null
+}
 
 /**
  * Normalize a fully-qualified free-text symbol (`CODE.MARKET`) to uppercase,
@@ -123,9 +216,10 @@ function matchScore(needle: string, command: PaletteCommand): number {
   if (command.symbol) terms.push(command.symbol.toLowerCase())
   for (const keyword of command.keywords ?? []) terms.push(keyword.toLowerCase())
 
-  // Substring matching on 1–2 char queries is too noisy ("ts" → "alerTS");
-  // short queries match on exact/prefix only.
-  const allowSubstring = needle.length >= 3
+  // Substring matching on 1–2 char ASCII queries is too noisy ("ts" → "alerTS");
+  // short ASCII queries match on exact/prefix only, while 2-char CJK queries
+  // (e.g. "茅台", "腾讯") match substrings naturally.
+  const allowSubstring = needle.length >= 3 || hasCjk(needle)
   for (const term of terms) {
     if (term === needle) best = Math.max(best, 100)
     else if (term.startsWith(needle)) best = Math.max(best, 80)
@@ -159,13 +253,34 @@ export function buildPaletteCommands(input: PaletteCommandInput): PaletteCommand
   const commands: PaletteCommand[] = []
 
   if (needle !== '') {
+    const addedSymbols = new Set<string>()
     const matches = matchWatchlistSymbols(needle, watchlist)
     for (const symbol of matches) {
+      addedSymbols.add(symbol)
       commands.push({ id: `symbol:${symbol}`, kind: 'symbol', label: symbol, hint: L.openSymbolHint, symbol })
     }
     const freeText = normalizeSymbolInput(needle)
-    if (freeText != null && !watchlist.includes(freeText)) {
+    if (freeText != null && !addedSymbols.has(freeText) && !watchlist.includes(freeText)) {
+      addedSymbols.add(freeText)
       commands.push({ id: `symbol:${freeText}`, kind: 'symbol', label: L.openSymbol(freeText), hint: L.openSymbolHint, symbol: freeText })
+    }
+    for (const entry of searchCatalogSymbols(needle)) {
+      if (addedSymbols.has(entry.symbol)) continue
+      addedSymbols.add(entry.symbol)
+      const label =
+        entry.name && entry.name !== entry.symbol
+          ? `${entry.symbol} · ${entry.name}`
+          : watchlist.includes(entry.symbol)
+            ? entry.symbol
+            : L.openSymbol(entry.symbol)
+      commands.push({
+        id: `symbol:${entry.symbol}`,
+        kind: 'symbol',
+        label,
+        hint: L.openSymbolHint,
+        keywords: entry.keywords,
+        symbol: entry.symbol,
+      })
     }
   }
 

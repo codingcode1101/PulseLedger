@@ -1,7 +1,12 @@
 // Financial Provider Platform (V4) — router, registry, coverage, connections,
 // router-backed fetchers, health aggregation, and the #25 resilience layer.
 export { ProviderRegistry, type AnyProvider } from './registry.ts';
-export { ProviderRouter, type ProviderResilienceOptions } from './router.ts';
+export {
+  ProviderRouter,
+  inferInputMarket,
+  normalizeMarketCode,
+  type ProviderResilienceOptions,
+} from './router.ts';
 export { BROKER_CAPABILITY_IDS, capabilityMapping } from './coverage.ts';
 export { ConnectionStore, type ConnectionState } from './connection.ts';
 export {
@@ -21,6 +26,29 @@ export {
 export { healthAll } from './health.ts';
 export { MassiveFinancialDataProvider } from './massive/index.ts';
 export { YahooChartFinancialDataProvider } from './yahoo/index.ts';
+export {
+  EASTMONEY_PROVIDER_ID,
+  EASTMONEY_PROVIDER_NAME,
+  EastmoneyFinancialDataProvider,
+  type EastmoneyConfig,
+} from './eastmoney/index.ts';
+export {
+  TENCENT_PROVIDER_ID,
+  TENCENT_PROVIDER_NAME,
+  TencentFinancialDataProvider,
+  type TencentConfig,
+} from './tencent/index.ts';
+export {
+  CN_HK_MARKETS,
+  CN_MARKET,
+  HK_MARKET,
+  bindCnHkInput,
+  parseCnHkSymbol,
+  parseCnHkTimestamp,
+  readCnHkKlineOptions,
+  type ParsedCnHkSymbol,
+  type ParsedKlineRequest,
+} from './cn-hk-symbol.ts';
 export { TtlCache } from './massive/cache.ts';
 export {
   // typed failure model

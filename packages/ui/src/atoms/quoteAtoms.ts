@@ -25,8 +25,16 @@ export const quoteCacheAtomFamily = atomFamily((symbol: string) =>
   })
 );
 
-// Watchlist atoms
-export const watchlistAtom = atom<string[]>(['AAPL.US', 'TSLA.US', 'NVDA.US']);
+// Watchlist atoms (US + HK + China A-share flagship defaults)
+export const watchlistAtom = atom<string[]>([
+  'AAPL.US',
+  'NVDA.US',
+  'TSLA.US',
+  '0700.HK',
+  '3690.HK',
+  '600519.SH',
+  '300750.SZ',
+]);
 
 /** Provider names actually stamped on watchlist quotes, for the §34 freshness line. */
 export const watchlistMarketSourceAtom = atom<{ providerName?: string; delayed: boolean }>((get) => {

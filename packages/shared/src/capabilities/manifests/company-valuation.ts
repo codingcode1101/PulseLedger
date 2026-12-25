@@ -21,9 +21,13 @@ export function createCompanyValuationCapability(
     inputSchema: Type.Object({
       symbol: Type.String({ description: 'Stock symbol, e.g. AAPL.US', examples: ['AAPL.US'] }),
     }),
-    async execute(input, ctx) {
+    async execute(input, ctx, reportProvider) {
       const symbol = normalizeSymbol(input.symbol);
-      const index = await fetchers.getCalcIndex(symbol);
+      const fetched = fetchers.getCalcIndexResult
+        ? await fetchers.getCalcIndexResult(symbol, ctx?.signal)
+        : undefined;
+      const index = fetched?.data ?? await fetchers.getCalcIndex(symbol);
+      if (fetched) reportProvider?.(fetched.provenance);
       return {
         data: index,
         provenance: { provider: 'longbridge', fetchedAt: (ctx?.now ?? Date.now)(), stale: false },

@@ -114,7 +114,15 @@ export class InstrumentCatalogStore {
       await this.save(resolver);
       return resolver;
     }
-    return InstrumentResolver.fromSnapshot(snapshot);
+    const merged = mergeDefaultSeedInstruments(snapshot.instruments, DEFAULT_INSTRUMENT_CATALOG);
+    const resolver = InstrumentResolver.fromSnapshot({
+      ...snapshot,
+      instruments: merged.instruments,
+    });
+    if (merged.changed) {
+      await this.save(resolver);
+    }
+    return resolver;
   }
 
   async save(resolver: InstrumentResolver): Promise<void> {
@@ -126,3 +134,87 @@ export type InstrumentQueryResolver = (
   query: string,
   options?: InstrumentResolutionOptions
 ) => InstrumentResolution;
+
+/**
+ * Backfill newly-added default seed listings and missing provider aliases into
+ * a persisted catalog snapshot without overwriting existing user instruments.
+ */
+function mergeDefaultSeedInstruments(
+  persisted: readonly CanonicalInstrument[],
+  seeds: readonly CanonicalInstrument[]
+): { instruments: CanonicalInstrument[]; changed: boolean } {
+  let changed = false;
+  const byId = new Map<string, CanonicalInstrument>();
+  const usedProviderKeys = new Set<string>();
+
+  for (const inst of persisted) {
+    const copy: CanonicalInstrument = {
+      ...inst,
+      nameAliases: inst.nameAliases ? [...inst.nameAliases] : undefined,
+      providerAliases: inst.providerAliases.map((a) => ({ ...a })),
+      externalIds: inst.externalIds?.map((e) => ({ ...e })),
+    };
+    byId.set(copy.instrumentId.trim().toUpperCase(), copy);
+    for (const alias of copy.providerAliases) {
+      usedProviderKeys.add(
+        `${alias.providerId.trim().toLowerCase()}:${alias.symbol.trim().toUpperCase()}`
+      );
+    }
+  }
+
+  for (const seed of seeds) {
+    const idKey = seed.instrumentId.trim().toUpperCase();
+    const existing = byId.get(idKey);
+    if (!existing) {
+      const conflict = seed.providerAliases.some((alias) =>
+        usedProviderKeys.has(
+          `${alias.providerId.trim().toLowerCase()}:${alias.symbol.trim().toUpperCase()}`
+        )
+      );
+      if (!conflict) {
+        const added: CanonicalInstrument = {
+          ...seed,
+          nameAliases: seed.nameAliases ? [...seed.nameAliases] : undefined,
+          providerAliases: seed.providerAliases.map((a) => ({ ...a })),
+          externalIds: seed.externalIds?.map((e) => ({ ...e })),
+        };
+        byId.set(idKey, added);
+        for (const alias of added.providerAliases) {
+          usedProviderKeys.add(
+            `${alias.providerId.trim().toLowerCase()}:${alias.symbol.trim().toUpperCase()}`
+          );
+        }
+        changed = true;
+      }
+      continue;
+    }
+
+    for (const alias of seed.providerAliases) {
+      const providerId = alias.providerId.trim().toLowerCase();
+      const aliasKey = `${providerId}:${alias.symbol.trim().toUpperCase()}`;
+      const hasProvider = existing.providerAliases.some(
+        (a) => a.providerId.trim().toLowerCase() === providerId
+      );
+      if (!hasProvider && !usedProviderKeys.has(aliasKey)) {
+        existing.providerAliases.push({ ...alias });
+        usedProviderKeys.add(aliasKey);
+        changed = true;
+      }
+    }
+
+    if (seed.nameAliases && seed.nameAliases.length > 0) {
+      const currentNames = new Set(
+        [existing.name, ...(existing.nameAliases ?? [])].map((n) => n.trim().toLowerCase())
+      );
+      for (const nameAlias of seed.nameAliases) {
+        if (!currentNames.has(nameAlias.trim().toLowerCase())) {
+          existing.nameAliases = [...(existing.nameAliases ?? []), nameAlias];
+          currentNames.add(nameAlias.trim().toLowerCase());
+          changed = true;
+        }
+      }
+    }
+  }
+
+  return { instruments: [...byId.values()], changed };
+}

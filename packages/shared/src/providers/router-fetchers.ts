@@ -70,21 +70,31 @@ export interface RouterCapabilityFetchers {
   getKline: (options: GetKlineOptions) => Promise<Kline[]>;
   getKlineResult: (options: GetKlineOptions, signal?: AbortSignal) => Promise<CapabilityFetchResult<Kline[]>>;
   getIntraday: (symbol: string) => Promise<IntradayData[]>;
+  getIntradayResult: (symbol: string, signal?: AbortSignal) => Promise<CapabilityFetchResult<IntradayData[]>>;
   getMarketStatus: (signal?: AbortSignal) => Promise<MarketStatus[]>;
   getStaticInfo: (symbol: string) => Promise<StaticInfo>;
   getStaticInfoResult: (symbol: string, signal?: AbortSignal) => Promise<CapabilityFetchResult<StaticInfo>>;
   getCalcIndex: (symbol: string) => Promise<CalcIndex>;
+  getCalcIndexResult: (symbol: string, signal?: AbortSignal) => Promise<CapabilityFetchResult<CalcIndex>>;
   getNews: (symbol: string) => Promise<NewsItem[]>;
+  getNewsResult: (symbol: string, signal?: AbortSignal) => Promise<CapabilityFetchResult<NewsItem[]>>;
   getPortfolio: () => Promise<PortfolioSnapshot>;
   getDepth: (symbol: string) => Promise<Depth>;
   getTrades: (symbol: string, count?: number) => Promise<TradeTick[]>;
   getCapitalFlow: (symbol: string) => Promise<CapitalFlow>;
+  getCapitalFlowResult: (symbol: string, signal?: AbortSignal) => Promise<CapabilityFetchResult<CapitalFlow>>;
   getMarketTemperature: (market?: string) => Promise<MarketTemperature>;
   getFinancialReport: (
     symbol: string,
     kind?: 'IS' | 'BS' | 'CF' | 'ALL',
     report?: string
   ) => Promise<FinancialReport>;
+  getFinancialReportResult: (
+    symbol: string,
+    kind?: 'IS' | 'BS' | 'CF' | 'ALL',
+    report?: string,
+    signal?: AbortSignal
+  ) => Promise<CapabilityFetchResult<FinancialReport>>;
   getFinancialReportCandidates: (
     symbol: string,
     kind?: 'IS' | 'BS' | 'CF' | 'ALL',
@@ -207,6 +217,8 @@ export function createRouterFetchers(
     getKlineResult: (options, signal) =>
       fetchResult(router, 'market.kline', bindSymbolInput(options.symbol, { ...options }, resolve), signal),
     getIntraday: (symbol) => fetch(router, 'market.intraday', bindSymbolInput(symbol, {}, resolve)),
+    getIntradayResult: (symbol, signal) =>
+      fetchResult(router, 'market.intraday', bindSymbolInput(symbol, {}, resolve), signal),
     getMarketStatus: async (signal) => (await fetchResult<MarketStatus[]>(router, 'market.status', {}, signal)).data,
     getStaticInfo: (symbol) =>
       fetch(router, 'company.profile', bindSymbolInput(symbol, {}, resolve)),
@@ -214,16 +226,24 @@ export function createRouterFetchers(
       fetchResult(router, 'company.profile', bindSymbolInput(symbol, {}, resolve), signal),
     getCalcIndex: (symbol) =>
       fetch(router, 'company.valuation', bindSymbolInput(symbol, {}, resolve)),
+    getCalcIndexResult: (symbol, signal) =>
+      fetchResult(router, 'company.valuation', bindSymbolInput(symbol, {}, resolve), signal),
     getNews: (symbol) => fetch(router, 'research.news', bindSymbolInput(symbol, {}, resolve)),
+    getNewsResult: (symbol, signal) =>
+      fetchResult(router, 'research.news', bindSymbolInput(symbol, {}, resolve), signal),
     getPortfolio: () => fetch(router, 'portfolio.summary', {}),
     getDepth: (symbol) => fetch(router, 'market.depth', bindSymbolInput(symbol, {}, resolve)),
     getTrades: (symbol, count) =>
       fetch(router, 'market.trades', bindSymbolInput(symbol, { count }, resolve)),
     getCapitalFlow: (symbol) =>
       fetch(router, 'market.capitalFlow', bindSymbolInput(symbol, {}, resolve)),
+    getCapitalFlowResult: (symbol, signal) =>
+      fetchResult(router, 'market.capitalFlow', bindSymbolInput(symbol, {}, resolve), signal),
     getMarketTemperature: (market) => fetch(router, 'market.sentiment', { market }),
     getFinancialReport: (symbol, kind, report) =>
       fetch(router, 'company.financials', bindSymbolInput(symbol, { kind, report }, resolve)),
+    getFinancialReportResult: (symbol, kind, report, signal) =>
+      fetchResult(router, 'company.financials', bindSymbolInput(symbol, { kind, report }, resolve), signal),
     getFinancialReportCandidates: (symbol, kind, report) =>
       router.executeAll<FinancialReport>('company.financials', bindSymbolInput(symbol, { kind, report }, resolve)),
     getInstitutionRating: (symbol) =>

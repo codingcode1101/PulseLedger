@@ -364,6 +364,11 @@ export class CircuitBreaker {
     }
   }
 
+  /** Release an in-flight half-open probe slot without counting as success or outage failure. */
+  releaseProbe(): void {
+    this.probing = false;
+  }
+
   snapshot(): BreakerSnapshot {
     return { state: this.state, failures: this.failures, openedAt: this.openedAt };
   }

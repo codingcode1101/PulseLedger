@@ -96,7 +96,9 @@ import {
   MarketDataService,
   HeatmapService,
   parseHeatmapSource,
+  EastmoneyFinancialDataProvider,
   MassiveFinancialDataProvider,
+  TencentFinancialDataProvider,
   YahooChartFinancialDataProvider,
   parseImpactJson,
   parseSynthesisJson,
@@ -360,10 +362,18 @@ export class AgentKernelHost {
       getApiKey: () => this.credentials.getCredential(MASSIVE_CREDENTIAL_ID),
       getEndpoint: async () => (await this.connectionStore.getConfig('massive'))?.endpoint,
     });
+    const eastmoney = new EastmoneyFinancialDataProvider({
+      getEndpoint: async () => (await this.connectionStore.getConfig('eastmoney'))?.endpoint,
+    });
+    const tencent = new TencentFinancialDataProvider({
+      getEndpoint: async () => (await this.connectionStore.getConfig('tencent'))?.endpoint,
+    });
     this.providerRouter.register(longbridgeData);
     this.providerRouter.register(longbridgeBroker);
     this.providerRouter.register(massive);
     this.providerRouter.register(new YahooChartFinancialDataProvider());
+    this.providerRouter.register(eastmoney);
+    this.providerRouter.register(tencent);
     this.providerRouter.setRouting(DEFAULT_PROVIDER_ROUTING);
 
     // Keep renderer IPC and agent tools on the same provider gateway.  The
@@ -1798,6 +1808,34 @@ export class AgentKernelHost {
     }
   }
 
+  private isCredentialFreeProvider(provider: AnyProvider): boolean {
+    if (provider.kind !== 'financial-data') return false;
+    return (
+      provider.credentialRequirement === 'none' ||
+      provider.id === 'yahoo' ||
+      provider.id === 'eastmoney' ||
+      provider.id === 'tencent'
+    );
+  }
+
+  private probeSymbolForProvider(provider: AnyProvider): string {
+    if (provider.kind !== 'financial-data') return 'AAPL.US';
+    const markets = provider.markets().map((m) => m.id.trim().toUpperCase());
+    if (markets.length === 0 || markets.includes('US')) return 'AAPL.US';
+    if (markets.includes('CN')) return '600519.SH';
+    if (markets.includes('HK')) return '0700.HK';
+    if (markets.includes('SG')) return 'D05.SG';
+    return 'AAPL.US';
+  }
+
+  private clearFinancialProviderCaches(onlyProviderId?: string): void {
+    for (const id of ['massive', 'yahoo', 'eastmoney', 'tencent']) {
+      if (onlyProviderId && onlyProviderId !== id) continue;
+      const candidate = this.providerRouter.get(id) as { clearCache?: () => void } | undefined;
+      candidate?.clearCache?.();
+    }
+  }
+
   /** Renderer-facing mirror of the Connections IPC contract (ui/client/connections.ts). */
   private async entryFor(provider: AnyProvider): Promise<ConnectionEntry> {
     const state = await this.connectionStore.get(provider.id);
@@ -1806,6 +1844,7 @@ export class AgentKernelHost {
       this.providerRouter.coverage().find((c) => c.providerId === provider.id) ?? null;
     const config = await this.connectionStore.getConfig(provider.id);
     const routing = await this.connectionStore.getRouting(DEFAULT_PROVIDER_ROUTING);
+    const credentialFree = this.isCredentialFreeProvider(provider);
     let hasAccount = false;
     let accountLabel: string | null = null;
     if (provider.kind === 'broker-account') {
@@ -1819,18 +1858,22 @@ export class AgentKernelHost {
         // No account info — entry still renders with hasAccount=false.
       }
     }
+    const effectiveStatus =
+      credentialFree && config?.enabled === false
+        ? 'not-connected'
+        : (state?.status ?? health?.status ?? 'not-connected');
     return {
       providerId: provider.id,
       kind: provider.kind,
       name: provider.name,
-      status: state?.status ?? health?.status ?? 'not-connected',
+      status: effectiveStatus,
       health,
       coverage,
       configurable: provider.id === 'massive',
       configured:
         provider.id === 'massive'
           ? Boolean(await this.credentials.getCredential(MASSIVE_CREDENTIAL_ID))
-          : provider.id === 'yahoo'
+          : credentialFree
             ? config?.enabled !== false
             : health?.status === 'connected',
       hasAccount,
@@ -1856,7 +1899,8 @@ export class AgentKernelHost {
   async connectProvider(input: unknown): Promise<{ status: 'connecting' | 'connected'; verificationUrl?: string }> {
     const request = requireObject(input);
     const providerId = requireString(request.providerId, 'providerId');
-    if (providerId === 'yahoo') {
+    const targetProvider = this.providerRouter.get(providerId);
+    if (targetProvider && this.isCredentialFreeProvider(targetProvider)) {
       const existing = await this.connectionStore.getConfig(providerId);
       await this.connectionStore.setConfig(providerId, {
         enabled: true,
@@ -1954,15 +1998,14 @@ export class AgentKernelHost {
       await longbridgeLogout({ exec: executeLongBridgeCli });
     } else if (providerId === 'massive') {
       await this.credentials.removeCredential(MASSIVE_CREDENTIAL_ID);
-    } else if (providerId === 'yahoo') {
+    } else if (this.isCredentialFreeProvider(provider)) {
       const existing = await this.connectionStore.getConfig(providerId);
       await this.connectionStore.setConfig(providerId, {
         enabled: false,
         endpoint: existing?.endpoint,
         region: existing?.region,
       });
-      const yahoo = this.providerRouter.get('yahoo');
-      if (yahoo instanceof YahooChartFinancialDataProvider) yahoo.clearCache();
+      this.clearFinancialProviderCaches(providerId);
     }
     await this.connectionStore.update({ providerId, status: 'not-connected', lastCheck: Date.now() });
     return this.entryFor(provider);
@@ -1991,9 +2034,10 @@ export class AgentKernelHost {
     if (provider.kind !== 'financial-data') {
       throw createCodeError('CONFIG_UNSUPPORTED', 'This provider uses the Longbridge connection test.');
     }
+    const probeSymbol = this.probeSymbolForProvider(provider);
     const probe = await provider.execute(
       'market.quote',
-      { symbol: 'AAPL.US' },
+      { symbol: probeSymbol },
       AbortSignal.timeout(10_000)
     );
     const health: ProviderHealth = probe.ok
@@ -2052,22 +2096,15 @@ export class AgentKernelHost {
       await this.connectionStore.setRouting(next);
       this.providerRouter.setRouting(next);
     }
-    const yahooReady = providerId === 'yahoo' && enabled !== false;
+    const freeReady = this.isCredentialFreeProvider(provider) && enabled !== false;
     const now = Date.now();
     await this.connectionStore.update({
       providerId,
-      status: yahooReady ? 'connected' : 'not-connected',
+      status: freeReady ? 'connected' : 'not-connected',
       lastCheck: now,
-      ...(yahooReady ? { connectedAt: now } : {}),
+      ...(freeReady ? { connectedAt: now } : {}),
     });
-    const massive = this.providerRouter.get('massive');
-    if (massive instanceof MassiveFinancialDataProvider) {
-      massive.clearCache();
-    }
-    const yahoo = this.providerRouter.get('yahoo');
-    if (yahoo instanceof YahooChartFinancialDataProvider) {
-      yahoo.clearCache();
-    }
+    this.clearFinancialProviderCaches();
     return this.entryFor(provider);
   }
 

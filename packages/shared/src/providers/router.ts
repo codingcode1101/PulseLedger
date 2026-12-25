@@ -1,14 +1,15 @@
-import type {
-  BrokerAccountProvider,
-  CapabilityId,
-  FinancialDataProvider,
-  FinancialProviderRouter,
-  ProviderCoverage,
-  ProviderError,
-  ProviderFailoverStep,
-  ProviderProvenance,
-  ProviderResult,
-  ProviderRoutingConfig,
+import {
+  isCanonicalInstrument,
+  type BrokerAccountProvider,
+  type CapabilityId,
+  type FinancialDataProvider,
+  type FinancialProviderRouter,
+  type ProviderCoverage,
+  type ProviderError,
+  type ProviderFailoverStep,
+  type ProviderProvenance,
+  type ProviderResult,
+  type ProviderRoutingConfig,
 } from '@finagent/core';
 import { isRecord } from '../guards.ts';
 import { BROKER_CAPABILITY_IDS } from './coverage.ts';
@@ -47,6 +48,53 @@ function supports(provider: AnyProvider, capabilityId: CapabilityId): boolean {
     return provider.capabilities().includes(capabilityId);
   }
   return BROKER_CAPABILITY_IDS.includes(capabilityId);
+}
+
+/** Normalize exchange/suffix codes (`SH`/`SZ`/`SS` → `CN`, `HAS` → `SG`) to Folio's market ids. */
+export function normalizeMarketCode(raw: string): string | undefined {
+  const code = raw.trim().toUpperCase();
+  if (!code) return undefined;
+  if (code === 'SH' || code === 'SZ' || code === 'SS' || code === 'BJ' || code === 'CN') return 'CN';
+  if (code === 'HAS' || code === 'SG') return 'SG';
+  if (code === 'HK' || code === 'US') return code;
+  return code;
+}
+
+/**
+ * Infer target product market (`US` / `HK` / `CN` / `SG`) from router input when
+ * an explicit market, resolved instrument, or unambiguous market suffix/prefix
+ * is present. Returns `undefined` for bare tickers so legacy callers keep
+ * consulting the configured chain in order.
+ */
+export function inferInputMarket(input: unknown): string | undefined {
+  if (!isRecord(input)) return undefined;
+  if (isCanonicalInstrument(input.instrument)) {
+    return normalizeMarketCode(input.instrument.market);
+  }
+  if (typeof input.market === 'string' && input.market.trim().length > 0) {
+    return normalizeMarketCode(input.market);
+  }
+  if (typeof input.symbol === 'string') {
+    const symbol = input.symbol.trim().toUpperCase();
+    const dotMatch = /^.+\.([A-Z]{2,5})$/.exec(symbol);
+    if (dotMatch) {
+      return normalizeMarketCode(dotMatch[1]);
+    }
+    if (/^(SH|SZ|BJ)\d{6}$/.test(symbol) || /^[01]\.\d{6}$/.test(symbol)) {
+      return 'CN';
+    }
+    if (/^HK\d{4,5}$/.test(symbol) || /^116\.\d{4,5}$/.test(symbol)) {
+      return 'HK';
+    }
+  }
+  return undefined;
+}
+
+function supportsMarket(provider: AnyProvider, targetMarket: string | undefined): boolean {
+  if (!targetMarket || provider.kind !== 'financial-data') return true;
+  const declared = provider.markets();
+  if (declared.length === 0) return true;
+  return declared.some((market) => normalizeMarketCode(market.id) === targetMarket);
 }
 
 function readAccountId(input: unknown): string | undefined {
@@ -224,10 +272,16 @@ export class ProviderRouter implements FinancialProviderRouter {
       }
     }
 
-    // Synchronous capability/coverage filter (isEnabled is async, checked in-loop).
+    const targetMarket = inferInputMarket(input);
+
+    // Synchronous capability + market coverage filter (isEnabled is async, checked in-loop).
     const candidates = chain.filter((id) => {
       const provider = this.get(id);
-      return Boolean(provider) && supports(provider as AnyProvider, capabilityId);
+      return (
+        Boolean(provider) &&
+        supports(provider as AnyProvider, capabilityId) &&
+        supportsMarket(provider as AnyProvider, targetMarket)
+      );
     });
 
     // 1) Fresh cache short-circuit, consulted in routing order so the primary's
@@ -285,12 +339,21 @@ export class ProviderRouter implements FinancialProviderRouter {
         return { ok: true, data, provenance };
       }
 
-      breaker?.recordFailure();
       const error = outcome.result.error;
+      const failureKind = classifyFailure(error.code);
+      if (
+        failureKind === 'unsupported' ||
+        failureKind === 'not_found' ||
+        failureKind === 'aborted'
+      ) {
+        breaker?.releaseProbe();
+      } else {
+        breaker?.recordFailure();
+      }
       trail.push({
         providerId: id,
         code: error.code,
-        kind: classifyFailure(error.code),
+        kind: failureKind,
         attempts: outcome.attempts,
         at: this.now(),
       });
@@ -331,10 +394,13 @@ export class ProviderRouter implements FinancialProviderRouter {
     for (const provider of this.registry.list()) {
       if (!order.includes(provider.id) && supports(provider, capabilityId)) order.push(provider.id);
     }
+    const targetMarket = inferInputMarket(input);
     const results: ProviderResult<T>[] = [];
     for (const id of order) {
       const provider = this.get(id);
-      if (!provider || !supports(provider, capabilityId)) continue;
+      if (!provider || !supports(provider, capabilityId) || !supportsMarket(provider, targetMarket)) {
+        continue;
+      }
       if (this.isEnabled && !(await this.isEnabled(id))) continue;
       const outcome = await runWithRetry<T>(
         () => this.invokeWithTimeout<T>(provider, capabilityId, input, signal),
@@ -477,15 +543,18 @@ export class ProviderRouter implements FinancialProviderRouter {
 
   private coverageFor(provider: AnyProvider): ProviderCoverage {
     if (provider.kind === 'financial-data') {
+      const defaultDataAccess =
+        provider.id === 'massive' ? 'end-of-day' : provider.id === 'yahoo' ? 'delayed' : 'live';
+      const defaultCredential =
+        provider.id === 'massive' ? 'api-key' : provider.id === 'yahoo' ? 'none' : 'device-login';
+      const defaultQuota = provider.id === 'massive' ? { limit: 5, window: 'minute' } : undefined;
       return {
         providerId: provider.id,
         capabilities: provider.capabilities(),
         markets: provider.markets(),
-        dataAccess:
-          provider.id === 'massive' ? 'end-of-day' : provider.id === 'yahoo' ? 'delayed' : 'live',
-        credentialRequirement:
-          provider.id === 'massive' ? 'api-key' : provider.id === 'yahoo' ? 'none' : 'device-login',
-        quota: provider.id === 'massive' ? { limit: 5, window: 'minute' } : undefined,
+        dataAccess: provider.dataAccess ?? defaultDataAccess,
+        credentialRequirement: provider.credentialRequirement ?? defaultCredential,
+        quota: provider.quota ?? defaultQuota,
       };
     }
     return {

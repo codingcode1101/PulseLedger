@@ -259,6 +259,16 @@ describe('DEFAULT_INSTRUMENT_CATALOG', () => {
     expect(getProviderSymbol(resolver.get('XNAS:AAPL')!, 'longbridge')).toBe('AAPL.US');
     expect(getProviderSymbol(resolver.get('XNAS:AAPL')!, 'massive')).toBe('AAPL');
     expect(getProviderSymbol(resolver.get('XNAS:AAPL')!, 'yahoo')).toBe('AAPL');
+    expect(getProviderSymbol(resolver.get('XHKG:0700')!, 'eastmoney')).toBe('116.00700');
+    expect(getProviderSymbol(resolver.get('XHKG:0700')!, 'tencent')).toBe('hk00700');
+    expect(resolver.resolve('茅台')).toMatchObject({
+      status: 'resolved',
+      instrument: { instrumentId: 'XSHG:600519', currency: 'CNY' },
+    });
+    expect(resolver.resolve('300750.SZ')).toMatchObject({
+      status: 'resolved',
+      instrument: { instrumentId: 'XSHE:300750', currency: 'CNY' },
+    });
   });
 });
 

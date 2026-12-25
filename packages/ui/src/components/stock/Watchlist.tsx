@@ -14,6 +14,7 @@ import {
   activeSymbolAtom,
   activeViewAtom,
 } from '../../atoms';
+import { resolveWatchlistSymbolInput } from '../../atoms/commandPaletteAtoms';
 import { useFinagentClient } from '../../client';
 import { Input } from '../primitives/Input';
 import { Button } from '../primitives/Button';
@@ -73,11 +74,14 @@ export const Watchlist: React.FC<{ showHeader?: boolean }> = ({ showHeader = tru
   };
 
   const handleAddSymbol = () => {
-    const symbol = newSymbol.trim().toUpperCase();
-    if (!symbol) return;
+    const raw = newSymbol.trim();
+    if (!raw) return;
+
+    const resolved = resolveWatchlistSymbolInput(raw);
+    const symbol = resolved ?? raw.toUpperCase();
 
     if (!SYMBOL_REGEX.test(symbol)) {
-      setError('Invalid symbol format. Use: AAPL.US, 0700.HK');
+      setError('Invalid symbol format. Use: AAPL.US, 0700.HK, 600519.SH, or 茅台');
       return;
     }
 
@@ -122,11 +126,11 @@ export const Watchlist: React.FC<{ showHeader?: boolean }> = ({ showHeader = tru
           <Input
             value={newSymbol}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-              setNewSymbol(e.target.value.toUpperCase());
+              setNewSymbol(e.target.value);
               setError('');
             }}
             onKeyDown={handleKeyDown}
-            placeholder="AAPL.US"
+            placeholder="AAPL.US / 0700.HK / 600519 / 茅台"
             error={error}
             className="h-8 flex-1 text-[12px]"
           />

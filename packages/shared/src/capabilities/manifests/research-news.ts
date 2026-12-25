@@ -22,13 +22,17 @@ export function createResearchNewsCapability(
     inputSchema: Type.Object({
       symbol: Type.String({ description: 'Stock symbol, e.g. AAPL.US', examples: ['AAPL.US'] }),
     }),
-    async execute(input, ctx) {
+    async execute(input, ctx, reportProvider) {
       const symbol = normalizeSymbol(input.symbol);
+      const fetched = fetchers.getNewsResult
+        ? await fetchers.getNewsResult(symbol, ctx?.signal)
+        : undefined;
       // Security: news text is untrusted external content — sanitize at the
       // single ingestion point so every downstream consumer (capability
       // summaries, research data bundles, Copilot tool results) sees
       // neutralized text only.
-      const news = sanitizeNewsItems(await fetchers.getNews(symbol));
+      const news = sanitizeNewsItems(fetched?.data ?? await fetchers.getNews(symbol));
+      if (fetched) reportProvider?.(fetched.provenance);
       // NewsItem.timestamp is epoch SECONDS (see formatNews below);
       // provenance.marketTime is epoch MS everywhere else.
       const latest = news[0];

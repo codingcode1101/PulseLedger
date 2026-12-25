@@ -234,6 +234,12 @@ mock.module('@finagent/shared', () => ({
   YahooChartFinancialDataProvider: class {
     clearCache = () => undefined;
   },
+  EastmoneyFinancialDataProvider: class {
+    clearCache = () => undefined;
+  },
+  TencentFinancialDataProvider: class {
+    clearCache = () => undefined;
+  },
   MassiveFinancialDataProvider: class {
     clearCache = () => undefined;
   },

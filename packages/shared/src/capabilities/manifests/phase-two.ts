@@ -103,9 +103,13 @@ export function createMarketCapitalFlowCapability(
     inputSchema: Type.Object({
       symbol: Type.String({ description: 'Stock symbol, e.g. NVDA.US', examples: ['NVDA.US'] }),
     }),
-    async execute(input, ctx) {
+    async execute(input, ctx, reportProvider) {
       const symbol = normalizeSymbol(input.symbol);
-      const flow = await fetchers.getCapitalFlow(symbol);
+      const fetched = fetchers.getCapitalFlowResult
+        ? await fetchers.getCapitalFlowResult(symbol, ctx?.signal)
+        : undefined;
+      const flow = fetched?.data ?? await fetchers.getCapitalFlow(symbol);
+      if (fetched) reportProvider?.(fetched.provenance);
       const netLarge = flow.capitalIn.large - flow.capitalOut.large;
       return {
         data: flow,
@@ -186,13 +190,18 @@ export function createCompanyFinancialsCapability(
         })
       ),
     }),
-    async execute(input, ctx) {
+    async execute(input, ctx, reportProvider) {
       const symbol = normalizeSymbol(input.symbol);
-      const report = await fetchers.getFinancialReport(
+      const kind = input.kind ?? 'ALL';
+      const fetched = fetchers.getFinancialReportResult
+        ? await fetchers.getFinancialReportResult(symbol, kind, input.report, ctx?.signal)
+        : undefined;
+      const report = fetched?.data ?? await fetchers.getFinancialReport(
         symbol,
-        input.kind ?? 'ALL',
+        kind,
         input.report
       );
+      if (fetched) reportProvider?.(fetched.provenance);
       return {
         data: report,
         provenance: { provider: 'longbridge', fetchedAt: (ctx?.now ?? Date.now)(), stale: false },

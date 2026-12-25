@@ -197,6 +197,12 @@ export interface FinancialDataProvider {
   kind: 'financial-data';
   id: string;
   name: string;
+  /** Optional self-declared freshness class for coverage matrix & UI cards. */
+  readonly dataAccess?: 'live' | 'delayed' | 'end-of-day';
+  /** Optional self-declared auth requirement (`none` for credential-free sources). */
+  readonly credentialRequirement?: 'none' | 'device-login' | 'api-key';
+  /** Optional rate-limit quota hint for coverage matrix. */
+  readonly quota?: { limit: number; window: string };
 
   status(): Promise<ProviderHealth>;
 

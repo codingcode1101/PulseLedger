@@ -72,21 +72,31 @@ export interface CapabilityFetchers {
   getKline: (options: GetKlineOptions) => Promise<Kline[]>;
   getKlineResult?: (options: GetKlineOptions, signal?: AbortSignal) => Promise<CapabilityFetchResult<Kline[]>>;
   getIntraday: (symbol: string) => Promise<IntradayData[]>;
+  getIntradayResult?: (symbol: string, signal?: AbortSignal) => Promise<CapabilityFetchResult<IntradayData[]>>;
   getMarketStatus: () => Promise<MarketStatus[]>;
   getStaticInfo: (symbol: string) => Promise<StaticInfo>;
   getStaticInfoResult?: (symbol: string, signal?: AbortSignal) => Promise<CapabilityFetchResult<StaticInfo>>;
   getCalcIndex: (symbol: string) => Promise<CalcIndex>;
+  getCalcIndexResult?: (symbol: string, signal?: AbortSignal) => Promise<CapabilityFetchResult<CalcIndex>>;
   getNews: (symbol: string) => Promise<NewsItem[]>;
+  getNewsResult?: (symbol: string, signal?: AbortSignal) => Promise<CapabilityFetchResult<NewsItem[]>>;
   getPortfolio: () => Promise<PortfolioSnapshot>;
   getDepth: (symbol: string) => Promise<Depth>;
   getTrades: (symbol: string, count?: number) => Promise<TradeTick[]>;
   getCapitalFlow: (symbol: string) => Promise<CapitalFlow>;
+  getCapitalFlowResult?: (symbol: string, signal?: AbortSignal) => Promise<CapabilityFetchResult<CapitalFlow>>;
   getMarketTemperature: (market?: string) => Promise<MarketTemperature>;
   getFinancialReport: (
     symbol: string,
     kind?: 'IS' | 'BS' | 'CF' | 'ALL',
     report?: string
   ) => Promise<FinancialReport>;
+  getFinancialReportResult?: (
+    symbol: string,
+    kind?: 'IS' | 'BS' | 'CF' | 'ALL',
+    report?: string,
+    signal?: AbortSignal
+  ) => Promise<CapabilityFetchResult<FinancialReport>>;
   getInstitutionRating: (symbol: string) => Promise<InstitutionRating>;
   getDividends: (symbol: string) => Promise<DividendRecord[]>;
   getEpsForecasts: (symbol: string) => Promise<EpsForecast[]>;

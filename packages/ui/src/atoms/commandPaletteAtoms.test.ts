@@ -2,10 +2,12 @@ import { describe, expect, it } from 'bun:test'
 import {
   buildPaletteCommands,
   filterCommands,
+  inferBareCnSymbol,
   matchWatchlistSymbols,
   movePaletteSelection,
   normalizeSymbolInput,
   NAVIGATION_COMMANDS,
+  resolveWatchlistSymbolInput,
   type PaletteCommand,
 } from './commandPaletteAtoms'
 
@@ -160,5 +162,32 @@ describe('movePaletteSelection', () => {
 
   it('returns 0 for an empty list', () => {
     expect(movePaletteSelection(5, 1, 0)).toBe(0)
+  })
+})
+
+describe('CN/HK Chinese name and numeric ticker search', () => {
+  it('infers .SH and .SZ suffixes from bare 6-digit A-share codes', () => {
+    expect(inferBareCnSymbol('600519')).toBe('600519.SH')
+    expect(inferBareCnSymbol('300750')).toBe('300750.SZ')
+    expect(inferBareCnSymbol('002594')).toBe('002594.SZ')
+  })
+
+  it('resolves Chinese names, aliases, and numeric codes for Watchlist input', () => {
+    expect(resolveWatchlistSymbolInput('茅台')).toBe('600519.SH')
+    expect(resolveWatchlistSymbolInput('宁德时代')).toBe('300750.SZ')
+    expect(resolveWatchlistSymbolInput('腾讯')).toBe('0700.HK')
+    expect(resolveWatchlistSymbolInput('美团')).toBe('3690.HK')
+    expect(resolveWatchlistSymbolInput('601899')).toBe('601899.SH')
+  })
+
+  it('surfaces Chinese catalog symbols and numeric codes in the command palette', () => {
+    const byName = buildPaletteCommands({ query: '茅台', watchlist: WATCHLIST, activeSymbol: null })
+    expect(byName[0]).toMatchObject({ kind: 'symbol', symbol: '600519.SH' })
+
+    const byHkCode = buildPaletteCommands({ query: '0700', watchlist: WATCHLIST, activeSymbol: null })
+    expect(byHkCode[0]).toMatchObject({ kind: 'symbol', symbol: '0700.HK' })
+
+    const byArbitraryCn = buildPaletteCommands({ query: '601899', watchlist: WATCHLIST, activeSymbol: null })
+    expect(byArbitraryCn[0]).toMatchObject({ kind: 'symbol', symbol: '601899.SH' })
   })
 })
