@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import type { PortfolioRiskReport } from '@finagent/core';
 import { installHappyDom } from '../../test/setupHappyDom';
 import { withI18n } from '../../test/i18n';
-import { PortfolioRiskPanel } from './PortfolioRiskPanel';
+import { classifyHerfindahl, PortfolioRiskPanel } from './PortfolioRiskPanel';
 
 let restoreDom: (() => void) | undefined;
 beforeAll(() => { restoreDom = installHappyDom().restore; });
@@ -57,6 +57,46 @@ describe('PortfolioRiskPanel allocation coverage', () => {
     expect(container.textContent).toContain('No holdings with a comparable base-currency value.');
     expect((container.querySelector('.grid.grid-cols-3')?.textContent ?? '').match(/—/g)).toHaveLength(3);
     await act(async () => { root.unmount(); });
+    container.remove();
+  });
+
+  it('classifies HHI tiers and renders effective holdings (1/HHI) plus active risk signals', async () => {
+    expect(classifyHerfindahl(0.04)).toEqual({ tier: 'diversified', effectiveHoldings: 25 });
+    expect(classifyHerfindahl(0.2)).toEqual({ tier: 'moderate', effectiveHoldings: 5 });
+    expect(classifyHerfindahl(0.4)).toEqual({ tier: 'concentrated', effectiveHoldings: 2.5 });
+
+    const value: PortfolioRiskReport = {
+      id: 'risk-full',
+      generatedAt: 1,
+      summary: 'Concentrated technology exposure.',
+      allocation: [
+        { symbol: 'NVDA.US', marketValue: 50_000, weight: 0.5 },
+        { symbol: 'AAPL.US', marketValue: 50_000, weight: 0.5 },
+      ],
+      concentration: { top1Weight: 0.5, top5Weight: 1, herfindahl: 0.5 },
+      signals: [
+        {
+          kind: 'drawdown',
+          severity: 'high',
+          title: 'Position drawdown',
+          detail: 'NVDA pulled back 12%',
+          symbol: 'NVDA.US',
+        },
+      ],
+      capabilityRuns: [],
+    };
+
+    const { container, root } = await render(value);
+    expect(container.querySelector('[data-testid="portfolio-hhi-tier"]')?.textContent).toBe(
+      'Concentrated'
+    );
+    const extended =
+      container.querySelector('[data-testid="portfolio-risk-extended-metrics"]')?.textContent ?? '';
+    expect(extended).toContain('2.0');
+    expect(extended).toContain('1 (1 high)');
+    await act(async () => {
+      root.unmount();
+    });
     container.remove();
   });
 });

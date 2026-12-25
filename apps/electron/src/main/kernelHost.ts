@@ -709,6 +709,37 @@ export class AgentKernelHost {
     return this.marketData.getFinancialReport(symbol, kind, report);
   }
 
+  getInstitutionRating(symbol: unknown) {
+    return this.marketData.getInstitutionRating(requireString(symbol, 'symbol').toUpperCase());
+  }
+
+  getCalendarEvents(input: unknown = {}) {
+    const req =
+      typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
+    const rawType = typeof req.eventType === 'string' ? req.eventType.trim() : '';
+    const eventType =
+      rawType === 'financial' ||
+      rawType === 'report' ||
+      rawType === 'dividend' ||
+      rawType === 'ipo' ||
+      rawType === 'macrodata' ||
+      rawType === 'closed'
+        ? rawType
+        : 'financial';
+    const symbols = Array.isArray(req.symbols)
+      ? req.symbols
+          .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+          .map((item) => item.trim().toUpperCase())
+      : undefined;
+    const start =
+      typeof req.start === 'string' && req.start.trim() !== '' ? req.start.trim() : undefined;
+    const end =
+      typeof req.end === 'string' && req.end.trim() !== '' ? req.end.trim() : undefined;
+    const count =
+      typeof req.count === 'number' && Number.isFinite(req.count) ? req.count : undefined;
+    return this.marketData.getCalendarEvents({ eventType, symbols, start, end, count });
+  }
+
   async getLongBridgeStatus() {
     const status = await this.marketData.getLongBridgeStatus();
     const message = status.available
@@ -882,7 +913,25 @@ export class AgentKernelHost {
   // -- Portfolio risk --------------------------------------------------------
 
   async portfolioRiskAnalyze(): Promise<PortfolioRiskReport> {
-    return this.portfolioRisk.analyze();
+    const manuals = await this.importRepository.list().catch(() => []);
+    const latestManual = manuals[0];
+    const fallbackHoldings: Holding[] | undefined =
+      latestManual && latestManual.holdings.length > 0
+        ? latestManual.holdings.map((h) => {
+            if (h.currency && h.currency.trim() !== '') return h;
+            const upper = h.symbol.toUpperCase();
+            const inferred =
+              upper.endsWith('.SH') || upper.endsWith('.SZ')
+                ? 'CNY'
+                : upper.endsWith('.HK')
+                  ? 'HKD'
+                  : upper.endsWith('.SG')
+                    ? 'SGD'
+                    : 'USD';
+            return { ...h, currency: latestManual.currency || inferred };
+          })
+        : undefined;
+    return this.portfolioRisk.analyze(undefined, fallbackHoldings);
   }
 
   // -- Alerts (v2 engine) ----------------------------------------------------

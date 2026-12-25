@@ -3,11 +3,16 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { CalendarEvent } from '@finagent/core'
 import { getDefaultStore } from 'jotai'
-import { activeSymbolAtom, navSectionAtom } from '../../atoms'
+import { activeSymbolAtom, navSectionAtom, watchlistAtom } from '../../atoms'
 import { fallbackClient, FinagentClientProvider, type FinagentClient } from '../../client'
 import { installHappyDom } from '../../test/setupHappyDom'
 import { I18nextProvider, makeTestI18n } from '../../test/i18nTest'
-import { EventsView } from './EventsView'
+import {
+  classifyEventImpact,
+  computeVolatilityOutlook,
+  EventsView,
+  formatEventCountdown,
+} from './EventsView'
 
 let restoreDom: (() => void) | undefined
 
@@ -114,6 +119,56 @@ describe('EventsView', () => {
     expect(container.textContent).not.toContain('Calendar offline')
     expect(container.querySelector('[data-testid="demo-badge"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="events-list"]')).not.toBeNull()
+
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  it('renders impact tiers, deterministic countdowns, structured consensus pills, and watchlist exposure', async () => {
+    expect(classifyEventImpact({ ...EVENT, symbol: EVENT.symbol })).toBe('high')
+    expect(
+      classifyEventImpact({
+        id: 'div-1',
+        date: EVENT.date,
+        type: 'dividend',
+        activityType: 'ex-dividend',
+        symbol: '0700.HK',
+      }),
+    ).toBe('medium')
+
+    expect(formatEventCountdown(1000 + 2 * 86_400 + 5 * 3600, 1000, false)).toBe('In 2d 5h')
+    expect(formatEventCountdown(1000 + 2 * 86_400 + 5 * 3600, 1000, true)).toBe('2 天 5 小时后')
+    expect(computeVolatilityOutlook([{ ...EVENT, symbol: 'AAPL.US' }], EVENT.date - 3600)).toEqual({
+      level: 'elevated',
+      highCount7d: 1,
+    })
+
+    store.set(watchlistAtom, ['AAPL.US', '0700.HK'])
+    const richEvent: CalendarEvent = {
+      ...EVENT,
+      data: [{ type: 'estimate_eps', value: '$1.62' }],
+    }
+    const client: FinagentClient = {
+      ...fallbackClient,
+      market: {
+        ...fallbackClient.market,
+        getCalendarEvents: async () => ({ ok: true, data: [richEvent] }),
+      } as FinagentClient['market'],
+    }
+    const { container, root } = await render(client)
+    await flushAsync()
+
+    expect(container.querySelector('[data-testid="events-volatility-badge"]')?.textContent).toContain(
+      'Volatility: Elevated',
+    )
+    expect(
+      container.querySelector('[data-testid="event-impact-earnings-aapl"]')?.textContent,
+    ).toBe('High impact')
+    expect(container.textContent).toContain('Est. EPS:')
+    expect(container.textContent).toContain('$1.62')
+    expect(
+      container.querySelector('[data-testid="events-exposure-panel"]')?.textContent,
+    ).toContain('AAPL.US')
 
     await act(async () => root.unmount())
     container.remove()

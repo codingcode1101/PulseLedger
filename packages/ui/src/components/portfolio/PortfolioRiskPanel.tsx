@@ -8,6 +8,33 @@ interface PortfolioRiskPanelProps {
   report: PortfolioRiskReport;
 }
 
+export type HerfindahlTier = 'diversified' | 'moderate' | 'concentrated';
+
+/**
+ * Institutional HHI classification over fractional weights (0..1):
+ * - `< 0.15`  (< 1,500 pts): Diversified (> 6.7 effective equal-weight holdings)
+ * - `<= 0.25` (1,500–2,500 pts): Moderate (4.0–6.7 effective holdings)
+ * - `> 0.25`  (> 2,500 pts): Concentrated (< 4.0 effective holdings)
+ */
+export function classifyHerfindahl(herfindahl: number): {
+  tier: HerfindahlTier;
+  effectiveHoldings: number;
+} | null {
+  if (!Number.isFinite(herfindahl) || herfindahl <= 0) return null;
+  const tier: HerfindahlTier =
+    herfindahl < 0.15 ? 'diversified' : herfindahl <= 0.25 ? 'moderate' : 'concentrated';
+  return {
+    tier,
+    effectiveHoldings: 1 / herfindahl,
+  };
+}
+
+const HHI_TIER_STYLE: Record<HerfindahlTier, string> = {
+  diversified: 'border-positive/30 bg-positive/10 text-positive',
+  moderate: 'border-info/30 bg-info/10 text-info',
+  concentrated: 'border-warning/35 bg-warning/12 text-warning',
+};
+
 /** Renders the PortfolioRiskReport: summary, concentration, allocation, and signals. */
 export const PortfolioRiskPanel: React.FC<PortfolioRiskPanelProps> = ({ report }) => {
   const { t } = useTranslation();
@@ -17,6 +44,12 @@ export const PortfolioRiskPanel: React.FC<PortfolioRiskPanelProps> = ({ report }
   const concentrationUnavailable = subsetOnly || (omitted.length > 0 && allocation.length === 0);
   const earnings = signals.filter((s) => s.kind === 'upcoming_earnings');
   const otherSignals = signals.filter((s) => s.kind !== 'upcoming_earnings');
+  const drawdownSignals = signals.filter((s) => s.kind === 'drawdown');
+  const highSignals = signals.filter((s) => s.severity === 'high');
+
+  const hhiProfile = concentrationUnavailable
+    ? null
+    : classifyHerfindahl(concentration.herfindahl);
 
   return (
     <div className="space-y-3" data-testid="portfolio-risk-panel">
@@ -28,7 +61,10 @@ export const PortfolioRiskPanel: React.FC<PortfolioRiskPanelProps> = ({ report }
       </div>
 
       {omitted.length > 0 && (
-        <p className="rounded-[12px] border border-amber-400/30 bg-amber-400/8 px-4 py-3 text-[12px] leading-relaxed text-foreground/75" role="status">
+        <p
+          className="rounded-[12px] border border-amber-400/30 bg-amber-400/8 px-4 py-3 text-[12px] leading-relaxed text-foreground/75"
+          role="status"
+        >
           {t(subsetOnly ? 'portfolio.riskPartialSubset' : 'portfolio.riskPartialPortfolio', {
             count: omitted.length,
             symbols: omitted.join(', '),
@@ -37,9 +73,20 @@ export const PortfolioRiskPanel: React.FC<PortfolioRiskPanelProps> = ({ report }
       )}
 
       <div className="mac-stock-tile rounded-[14px] p-4">
-        <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-wide text-foreground/48">
-          {t('portfolio.concentration')}
-        </h3>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-foreground/48">
+            {t('portfolio.concentration')}
+          </h3>
+          {hhiProfile && (
+            <span
+              className={`rounded border px-2 py-0.5 font-mono text-[10.5px] font-semibold ${HHI_TIER_STYLE[hhiProfile.tier]}`}
+              data-testid="portfolio-hhi-tier"
+            >
+              {t(`portfolio.hhiTier.${hhiProfile.tier}`)}
+            </span>
+          )}
+        </div>
+
         <div className="grid grid-cols-3 gap-3">
           <ConcentrationMetric
             label={t('portfolio.topPosition')}
@@ -54,6 +101,57 @@ export const PortfolioRiskPanel: React.FC<PortfolioRiskPanelProps> = ({ report }
             value={concentrationUnavailable ? '—' : concentration.herfindahl.toFixed(2)}
           />
         </div>
+
+        <dl
+          className="mt-3 grid grid-cols-2 gap-3 border-t border-border/70 pt-3 sm:grid-cols-4"
+          data-testid="portfolio-risk-extended-metrics"
+        >
+          <div>
+            <dt className="text-[11px] text-foreground/48">
+              {t('portfolio.effectiveHoldings')}
+            </dt>
+            <dd className="mt-0.5 font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+              {hhiProfile ? hhiProfile.effectiveHoldings.toFixed(1) : '—'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] text-foreground/48">
+              {t('portfolio.comparablePositions')}
+            </dt>
+            <dd className="mt-0.5 font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+              {allocation.length}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] text-foreground/48">
+              {t('portfolio.drawdownAlerts')}
+            </dt>
+            <dd
+              className={`mt-0.5 font-mono text-[13.5px] font-semibold tabular-nums ${
+                drawdownSignals.length > 0 ? 'text-negative' : 'text-foreground/72'
+              }`}
+            >
+              {drawdownSignals.length > 0
+                ? String(drawdownSignals.length)
+                : t('portfolio.noneDetected')}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] text-foreground/48">
+              {t('portfolio.activeSignals')}
+            </dt>
+            <dd className="mt-0.5 font-mono text-[13.5px] font-semibold tabular-nums text-foreground">
+              {signals.length === 0
+                ? t('portfolio.noneDetected')
+                : highSignals.length > 0
+                  ? t('portfolio.signalsWithHigh', {
+                      total: signals.length,
+                      high: highSignals.length,
+                    })
+                  : String(signals.length)}
+            </dd>
+          </div>
+        </dl>
       </div>
 
       <div className="mac-stock-tile rounded-[14px] p-4">
@@ -102,7 +200,7 @@ export const PortfolioRiskPanel: React.FC<PortfolioRiskPanelProps> = ({ report }
 const ConcentrationMetric: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <div>
     <div className="text-[11px] text-foreground/48">{label}</div>
-    <div className="text-[15px] font-semibold text-foreground">{value}</div>
+    <div className="font-mono text-[15px] font-semibold tabular-nums text-foreground">{value}</div>
   </div>
 );
 
@@ -110,7 +208,7 @@ const AllocationBar: React.FC<{ item: AllocationItem }> = ({ item }) => (
   <div>
     <div className="mb-1 flex items-center justify-between text-[12px]">
       <span className="font-medium text-foreground/82">{item.symbol}</span>
-      <span className="text-foreground/54">
+      <span className="font-mono tabular-nums text-foreground/54">
         {formatCurrency(item.marketValue)} · {formatPercentRatio(item.weight)}
       </span>
     </div>

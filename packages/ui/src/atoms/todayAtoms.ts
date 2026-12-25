@@ -1,5 +1,5 @@
 import { atom } from 'jotai'
-import type { CalendarEvent, InvestmentThesis, Quote } from '@finagent/core'
+import type { CalendarEvent, CalendarEventData, InvestmentThesis, Quote } from '@finagent/core'
 import { quoteCacheAtomFamily, watchlistAtom } from './quoteAtoms'
 
 /**
@@ -70,6 +70,8 @@ export interface UpcomingEventItem {
   /** Epoch seconds of the event. */
   date: number
   localDate?: string
+  market?: string
+  data?: CalendarEventData[]
 }
 
 /**
@@ -95,5 +97,7 @@ export function mapUpcomingEvents(
       content: event.content,
       date: event.date,
       localDate: event.localDate,
+      ...(event.market !== undefined ? { market: event.market } : {}),
+      ...(event.data !== undefined ? { data: event.data } : {}),
     }))
 }

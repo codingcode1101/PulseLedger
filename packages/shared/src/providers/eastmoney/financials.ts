@@ -343,7 +343,7 @@ function buildDataCenterUrl(
   reportName: string,
   secucode: string,
   source: 'HSF10' | 'F10',
-  pageSize = 16
+  pageSize = 24
 ): string {
   const filter = encodeURIComponent(`(SECUCODE="${secucode}")`);
   return `${origin}/securities/api/data/v1/get?reportName=${encodeURIComponent(reportName)}&columns=ALL&quoteColumns=&filter=${filter}&pageNumber=1&pageSize=${pageSize}&sortTypes=-1&sortColumns=REPORT_DATE&source=${source}&client=PC`;

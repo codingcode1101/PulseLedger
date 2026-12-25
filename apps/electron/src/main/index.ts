@@ -181,6 +181,14 @@ ipcMain.handle('market:getFinancialReport', async (_event, input: unknown) =>
   toIpcResult(() => agentKernelHost.getFinancialReport(input))
 );
 
+ipcMain.handle('market:getInstitutionRating', async (_event, symbol: unknown) =>
+  toIpcResult(() => agentKernelHost.getInstitutionRating(symbol))
+);
+
+ipcMain.handle('market:getCalendarEvents', async (_event, input: unknown) =>
+  toIpcResult(() => agentKernelHost.getCalendarEvents(input))
+);
+
 ipcMain.handle('longbridge:getStatus', async () =>
   toIpcResult(() => agentKernelHost.getLongBridgeStatus())
 );

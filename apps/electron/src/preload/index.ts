@@ -49,6 +49,14 @@ export interface ElectronAPI {
       kind?: 'IS' | 'BS' | 'CF' | 'ALL';
       report?: string;
     }) => Promise<unknown>;
+    getInstitutionRating: (symbol: string) => Promise<unknown>;
+    getCalendarEvents: (input?: {
+      eventType?: string;
+      symbols?: string[];
+      start?: string;
+      end?: string;
+      count?: number;
+    }) => Promise<unknown>;
   };
   longbridge: {
     getStatus: () => Promise<unknown>;
@@ -253,6 +261,15 @@ const electronAPI: ElectronAPI = {
       kind?: 'IS' | 'BS' | 'CF' | 'ALL';
       report?: string;
     }) => ipcRenderer.invoke('market:getFinancialReport', request),
+    getInstitutionRating: (symbol: string) =>
+      ipcRenderer.invoke('market:getInstitutionRating', symbol),
+    getCalendarEvents: (input?: {
+      eventType?: string;
+      symbols?: string[];
+      start?: string;
+      end?: string;
+      count?: number;
+    }) => ipcRenderer.invoke('market:getCalendarEvents', input ?? {}),
   },
   longbridge: {
     getStatus: () => ipcRenderer.invoke('longbridge:getStatus'),

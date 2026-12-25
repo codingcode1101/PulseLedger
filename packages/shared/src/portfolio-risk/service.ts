@@ -72,7 +72,7 @@ export class PortfolioRiskService {
     this.now = options.now ?? Date.now;
   }
 
-  async analyze(signal?: AbortSignal): Promise<PortfolioRiskReport> {
+  async analyze(signal?: AbortSignal, fallbackPositions?: Holding[]): Promise<PortfolioRiskReport> {
     const runs: CapabilityRunEntry[] = [];
     const nowMs = this.now();
 
@@ -94,7 +94,11 @@ export class PortfolioRiskService {
 
     const summaryData = summaryOutcome?.result?.data;
     const summaryPortfolio = isPortfolioSnapshot(summaryData) ? summaryData : undefined;
-    const rawPositions = resolvePositions(summaryPortfolio, positionsOutcome);
+    const brokerPositions = resolvePositions(summaryPortfolio, positionsOutcome);
+    const useManualFallback =
+      brokerPositions.length === 0 && Array.isArray(fallbackPositions) && fallbackPositions.length > 0;
+    const effectiveSummary = useManualFallback ? undefined : summaryPortfolio;
+    const rawPositions = useManualFallback ? fallbackPositions : brokerPositions;
     const hasPositions = rawPositions.length > 0;
 
     // ── 2. Quotes per position (market-value fallback + evidence) ─────────
@@ -109,7 +113,11 @@ export class PortfolioRiskService {
     if (!quoteCap && hasPositions) runs.push(missingRun('market.quote'));
     for (const outcome of quoteOutcomes) runs.push(toRunEntry(outcome.record));
 
-    const { allocation, coverage: allocationCoverage } = buildAllocation(rawPositions, quoteOutcomes, summaryPortfolio);
+    const { allocation, coverage: allocationCoverage } = buildAllocation(
+      rawPositions,
+      quoteOutcomes,
+      effectiveSummary
+    );
     const concentration = computeConcentration(allocation);
     const hasWholePortfolioWeights = allocationCoverage.basis === 'portfolio';
 

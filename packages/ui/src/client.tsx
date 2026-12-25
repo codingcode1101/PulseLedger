@@ -5,6 +5,7 @@ import type {
   AlertTriggerEvent,
   ApiResult,
   CalcIndex,
+  CalendarEvent,
   Comparison,
   CredentialInfo,
   CustomProviderConfig,
@@ -15,6 +16,7 @@ import type {
   EvaluationRun,
   EvaluationSettings,
   FinancialReport,
+  InstitutionRating,
   InvestmentThesis,
   Kline,
   KlineRequest,
@@ -213,6 +215,14 @@ export interface FinagentClient {
       kind?: 'IS' | 'BS' | 'CF' | 'ALL';
       report?: string;
     }) => Promise<ApiResult<FinancialReport>>;
+    getInstitutionRating?: (symbol: string) => Promise<ApiResult<InstitutionRating>>;
+    getCalendarEvents?: (input: {
+      eventType?: string;
+      symbols?: string[];
+      start?: string;
+      end?: string;
+      count?: number;
+    }) => Promise<ApiResult<CalendarEvent[]>>;
   };
   longbridge: {
     getStatus: () => Promise<ApiResult<LongBridgeStatus>>;
@@ -345,6 +355,7 @@ export const fallbackClient: FinagentClient = {
     getMarketStatus: missingClient('market.getMarketStatus'),
     getNews: missingClient('market.getNews'),
     getFinancialReport: missingClient('market.getFinancialReport'),
+    getInstitutionRating: missingClient('market.getInstitutionRating'),
   },
   longbridge: {
     getStatus: missingClient('longbridge.getStatus'),

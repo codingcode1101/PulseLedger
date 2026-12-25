@@ -1,3 +1,5 @@
+import type { NamespaceResource } from '../keys.ts';
+
 export const events = {
   eyebrow: 'Market calendar',
   title: 'Events & Catalysts',
@@ -15,4 +17,30 @@ export const events = {
   catalystTitle: 'Folio Agent',
   catalystEmpty: 'Select an event with a symbol to carry its context into Research or Copilot.',
   catalystHint: 'Folio does not invent a catalyst summary when the underlying event or research data is unavailable.',
-} satisfies Record<string, string>;
+  dayEventCount: '{{count}} events',
+  relatedAssets: 'Related',
+  exposureTitle: 'Catalyst & exposure',
+  volatilitySummary: '{{count}} high-impact catalysts scheduled over the next 7 days.',
+  exposureHeading: 'Holdings & watchlist',
+  exposureNone: 'No upcoming symbol events match your current holdings or watchlist.',
+  heldBadge: 'Held',
+  watchedBadge: 'Watchlist',
+  impact: {
+    high: 'High impact',
+    medium: 'Medium',
+  },
+  volatility: {
+    elevated: 'Volatility: Elevated',
+    moderate: 'Volatility: Moderate',
+    calm: 'Volatility: Calm',
+  },
+  dataFields: {
+    estimateEps: 'Est. EPS',
+    actualEps: 'Act. EPS',
+    estimateRevenue: 'Est. Rev',
+    actualRevenue: 'Act. Rev',
+    consensus: 'Consensus',
+    previous: 'Prior',
+    rateConsensus: 'Rate est.',
+  },
+} satisfies NamespaceResource;

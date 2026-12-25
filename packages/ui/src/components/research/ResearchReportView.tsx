@@ -1,11 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { useAtom } from 'jotai';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import type { ResearchReport, ResearchSection } from '@finagent/core';
+import type { InstitutionRating, ResearchReport, ResearchSection, StaticInfo } from '@finagent/core';
+import { fetchQuoteAtom, quoteCacheAtomFamily } from '../../atoms';
 import { loadResearchDiff, researchDiffAtom } from '../../atoms/diffAtoms';
 import { loadResearchReport } from '../../atoms/researchAtoms';
+import { useFinagentClient } from '../../client';
+import { currencyForSymbol } from '../../lib/money';
 import { EvidenceList } from './EvidenceList';
 import { ExportMenu } from './ExportMenu';
+import { computeRatingSummary, countVerifiedSources } from './KeyMetricsBenchmark';
 import { WhatChangedSection } from './WhatChangedSection';
 import { MarkdownContent } from '../chat/MarkdownContent';
 
@@ -28,9 +32,45 @@ export const ResearchReportView: React.FC<{
   nextAction?: React.ReactNode;
 }> = ({ report, nextAction }) => {
   const { t } = useTranslation();
+  const client = useFinagentClient();
   const confidence = Math.round(report.confidence * 100);
   const [diffState, setDiffState] = useAtom(researchDiffAtom);
   const [previousReport, setPreviousReport] = useState<ResearchReport | null>(null);
+  const quoteCache = useAtomValue(quoteCacheAtomFamily(report.symbol));
+  const fetchQuote = useSetAtom(fetchQuoteAtom);
+  const [info, setInfo] = useState<StaticInfo | null>(null);
+  const [rating, setRating] = useState<InstitutionRating | null>(null);
+
+  const verifiedSourceCount = useMemo(() => countVerifiedSources(report), [report]);
+  const currency = info?.currency ?? currencyForSymbol(report.symbol);
+  const ratingSummary = useMemo(
+    () => computeRatingSummary(rating, quoteCache.data?.lastPrice, currency),
+    [rating, quoteCache.data?.lastPrice, currency]
+  );
+
+  useEffect(() => {
+    void fetchQuote({ client, symbol: report.symbol });
+    let alive = true;
+    setInfo(null);
+    setRating(null);
+    void client.market
+      .getStaticInfo(report.symbol)
+      .then((res) => {
+        if (alive && res.ok) setInfo(res.data);
+      })
+      .catch(() => undefined);
+    if (typeof client.market.getInstitutionRating === 'function') {
+      void client.market
+        .getInstitutionRating(report.symbol)
+        .then((res) => {
+          if (alive && res.ok) setRating(res.data);
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [client, fetchQuote, report.symbol]);
 
   // Fetch the latest diff for this symbol; when a previous report exists the
   // What Changed section renders. Degrades to a hidden section when the
@@ -70,13 +110,85 @@ export const ResearchReportView: React.FC<{
               <div className="folio-pilot-verdict-label">
                 {t('research.confidence')}
               </div>
-              <div className="folio-pilot-confidence">
+              <div className="folio-pilot-confidence justify-end tnum">
                 {confidence}%
               </div>
+              {verifiedSourceCount > 0 && (
+                <div
+                  className="mt-0.5 text-[11px] text-text-muted"
+                  data-testid="research-verified-sources"
+                >
+                  {t(
+                    verifiedSourceCount === 1
+                      ? 'research.basedOnSourcesOne'
+                      : 'research.basedOnSources',
+                    { count: verifiedSourceCount }
+                  )}
+                </div>
+              )}
             </div>
             <ExportMenu report={report} />
           </div>
         </div>
+
+        <div
+          className="mt-3 grid grid-cols-2 gap-3 rounded-[8px] border border-border bg-surface-muted/60 px-3.5 py-2.5 sm:grid-cols-4"
+          data-testid="research-target-price-card"
+        >
+          <div>
+            <div className="text-[10.5px] text-text-muted">
+              {t('research.targetPriceBlock.consensus')}
+            </div>
+            <div className="mt-0.5 text-[13px] font-semibold text-foreground">
+              {ratingSummary.consensusKey
+                ? t(`research.rating.${ratingSummary.consensusKey}`)
+                : '—'}
+              {ratingSummary.analystCount && (
+                <span className="ml-1.5 font-mono text-[10.5px] font-normal text-text-muted">
+                  ({t('research.targetPriceBlock.analystCount', { count: ratingSummary.analystCount })})
+                </span>
+              )}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10.5px] text-text-muted">
+              {t('research.targetPriceBlock.targetPrice')}
+            </div>
+            <div className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+              {ratingSummary.targetPriceText}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10.5px] text-text-muted">
+              {t('research.targetPriceBlock.impliedUpside')}
+            </div>
+            <div
+              className={`mt-0.5 font-mono text-[13px] font-semibold tabular-nums ${
+                ratingSummary.impliedTone === 'positive'
+                  ? 'text-positive'
+                  : ratingSummary.impliedTone === 'negative'
+                    ? 'text-negative'
+                    : 'text-foreground/64'
+              }`}
+            >
+              {ratingSummary.impliedReturnText}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10.5px] text-text-muted">
+              {t('research.targetPriceBlock.targetRange')}
+            </div>
+            <div className="mt-0.5 font-mono text-[12.5px] tabular-nums text-foreground/78">
+              {ratingSummary.targetRangeText}
+            </div>
+          </div>
+          {!ratingSummary.hasRating && (
+            <div className="col-span-2 border-t border-border/60 pt-1.5 text-[11px] text-text-muted sm:col-span-4">
+              {t('research.targetPriceBlock.unavailableHint')}
+            </div>
+          )}
+        </div>
+
         <MarkdownContent content={report.summary} className="folio-pilot-summary" />
         <div className="folio-pilot-report-meta">
           {report.runStatus === 'partial'

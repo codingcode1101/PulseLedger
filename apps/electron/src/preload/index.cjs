@@ -71,7 +71,9 @@ var electronAPI = {
     getCalcIndex: (symbol) => import_electron.ipcRenderer.invoke("market:getCalcIndex", symbol),
     getMarketStatus: () => import_electron.ipcRenderer.invoke("market:getMarketStatus"),
     getNews: (symbol) => import_electron.ipcRenderer.invoke("market:getNews", symbol),
-    getFinancialReport: (request) => import_electron.ipcRenderer.invoke("market:getFinancialReport", request)
+    getFinancialReport: (request) => import_electron.ipcRenderer.invoke("market:getFinancialReport", request),
+    getInstitutionRating: (symbol) => import_electron.ipcRenderer.invoke("market:getInstitutionRating", symbol),
+    getCalendarEvents: (input) => import_electron.ipcRenderer.invoke("market:getCalendarEvents", input ?? {})
   },
   longbridge: {
     getStatus: () => import_electron.ipcRenderer.invoke("longbridge:getStatus")

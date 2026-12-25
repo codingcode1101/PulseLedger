@@ -14,15 +14,29 @@ import {
   Star,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { Kline, ResearchReport, ResearchRunStatus, StaticInfo } from '@finagent/core';
+import type {
+  CalcIndex,
+  FinancialReport,
+  InstitutionRating,
+  Kline,
+  ResearchReport,
+  ResearchRunStatus,
+  StaticInfo,
+} from '@finagent/core';
 import { formatDateTime } from '@finagent/i18n';
 import { addToWatchlistAtom, quoteCacheAtomFamily, fetchQuoteAtom, removeFromWatchlistAtom, watchlistAtom } from '../../atoms';
-import { formatMoney } from '../../lib/money';
+import { currencyForSymbol, formatMoney } from '../../lib/money';
 import { useFinagentClient } from '../../client';
 import { FinancialKLineChart } from '../chart/FinancialKLineChart';
 import { normalizeKlines, type FinancialBar } from '../chart/klineAdapter';
 import { semanticCapabilityLabelKey } from '../../lib/agentPresentation';
 import { AgentAmbientField, type AgentMotionState } from '../motion/AgentAmbientField';
+import {
+  computeRatingSummary,
+  countVerifiedSources,
+  KeyMetricsBenchmark,
+  type DeltaTone,
+} from './KeyMetricsBenchmark';
 
 const PERIODS = ['1d', '1w', '1h', '15m'] as const;
 type Period = (typeof PERIODS)[number];
@@ -77,6 +91,11 @@ export const ResearchMarketWorkspace: React.FC<ResearchMarketWorkspaceProps> = (
   const addToWatchlist = useSetAtom(addToWatchlistAtom);
   const removeFromWatchlist = useSetAtom(removeFromWatchlistAtom);
   const [info, setInfo] = useState<StaticInfo | null>(null);
+  const [calcIndex, setCalcIndex] = useState<CalcIndex | null>(null);
+  const [financialReport, setFinancialReport] = useState<FinancialReport | null>(null);
+  const [reportCadence, setReportCadence] = useState<'af' | 'qf'>('af');
+  const [metricsLoading, setMetricsLoading] = useState(false);
+  const [rating, setRating] = useState<InstitutionRating | null>(null);
   const [period, setPeriod] = useState<Period>('1d');
   const [bars, setBars] = useState<FinancialBar[]>([]);
   const [chartLoading, setChartLoading] = useState(true);
@@ -84,16 +103,76 @@ export const ResearchMarketWorkspace: React.FC<ResearchMarketWorkspaceProps> = (
 
   const watched = watchlist.includes(symbol);
   const quote = quoteCache.data;
-  const currency = info?.currency ?? 'USD';
+  const currency = info?.currency ?? currencyForSymbol(symbol);
   const companyName = info?.name ?? symbol;
 
   useEffect(() => {
     void fetchQuote({ client, symbol });
     let alive = true;
     setInfo(null);
-    void client.market.getStaticInfo(symbol).then((result) => {
-      if (alive && result.ok) setInfo(result.data);
-    });
+    setCalcIndex(null);
+    setFinancialReport(null);
+    setReportCadence('af');
+    setRating(null);
+    setMetricsLoading(true);
+
+    void client.market
+      .getStaticInfo(symbol)
+      .then((result) => {
+        if (alive && result.ok) setInfo(result.data);
+      })
+      .catch(() => undefined);
+
+    void client.market
+      .getCalcIndex(symbol)
+      .then((result) => {
+        if (alive && result.ok) setCalcIndex(result.data);
+      })
+      .catch(() => undefined);
+
+    if (typeof client.market.getInstitutionRating === 'function') {
+      void client.market
+        .getInstitutionRating(symbol)
+        .then((result) => {
+          if (alive && result.ok) setRating(result.data);
+        })
+        .catch(() => undefined);
+    }
+
+    const fetchFinancials = client.market.getFinancialReport;
+    if (typeof fetchFinancials === 'function') {
+      void (async () => {
+        try {
+          const annual = await fetchFinancials({ symbol, kind: 'IS', report: 'af' });
+          const annualPeriods =
+            annual.ok && annual.data?.statements?.IS?.indicators?.[0]?.accounts?.[0]?.values.length
+              ? annual.data.statements.IS.indicators[0].accounts[0].values.length
+              : 0;
+          if (!alive) return;
+          if (annual.ok && annual.data && annualPeriods >= 2) {
+            setFinancialReport(annual.data);
+            setReportCadence('af');
+            return;
+          }
+          const periodic = await fetchFinancials({ symbol, kind: 'IS', report: 'qf' });
+          if (!alive) return;
+          if (periodic.ok && periodic.data) {
+            setFinancialReport(periodic.data);
+            setReportCadence('qf');
+          } else if (annual.ok && annual.data) {
+            setFinancialReport(annual.data);
+            setReportCadence('af');
+          }
+        } catch {
+          // Degrade silently to valuation-only / empty benchmark state.
+        } finally {
+          if (alive) setMetricsLoading(false);
+        }
+      })();
+    } else {
+      setMetricsLoading(false);
+    }
+
     return () => {
       alive = false;
     };
@@ -137,6 +216,12 @@ export const ResearchMarketWorkspace: React.FC<ResearchMarketWorkspaceProps> = (
         )
         .slice(0, 5) ?? [],
     [report]
+  );
+
+  const verifiedSourceCount = useMemo(() => countVerifiedSources(report), [report]);
+  const ratingSummary = useMemo(
+    () => computeRatingSummary(rating, quote?.lastPrice, currency),
+    [rating, quote?.lastPrice, currency]
   );
 
   const confidence = report ? Math.round(report.confidence * 100) : 0;
@@ -195,6 +280,7 @@ export const ResearchMarketWorkspace: React.FC<ResearchMarketWorkspaceProps> = (
 
         <nav className="folio-research-tabs" aria-label={t('research.workspace.tabsAria')}>
           <a className="folio-research-tab folio-research-tab--active" href="#research-overview">{t('research.workspace.overview')}</a>
+          <a className="folio-research-tab" href="#research-valuation">{t('research.workspace.valuationTab')}</a>
           <a className="folio-research-tab" href="#research-signals">{t('research.workspace.signals')}</a>
           <a className="folio-research-tab" href="#research-evidence">{t('research.workspace.evidence')}</a>
           <a className="folio-research-tab" href="#research-thesis">{t('research.workspace.thesis')}</a>
@@ -248,6 +334,14 @@ export const ResearchMarketWorkspace: React.FC<ResearchMarketWorkspaceProps> = (
           </div>
         </div>
 
+        <KeyMetricsBenchmark
+          calcIndex={calcIndex}
+          staticInfo={info}
+          financialReport={financialReport}
+          reportCadence={reportCadence}
+          loading={metricsLoading}
+        />
+
         <EvidencePreview report={report} rows={evidenceRows} />
       </div>
 
@@ -270,14 +364,51 @@ export const ResearchMarketWorkspace: React.FC<ResearchMarketWorkspaceProps> = (
           </div>
         </div>
         <div className="folio-research-confidence-row">
-          <span>{t('research.confidence')}</span>
+          <div>
+            <span>{t('research.confidence')}</span>
+            {report && verifiedSourceCount > 0 && (
+              <div
+                className="mt-0.5 text-[10.5px] text-foreground/48"
+                data-testid="workspace-based-on-sources"
+              >
+                {t(
+                  verifiedSourceCount === 1
+                    ? 'research.basedOnSourcesOne'
+                    : 'research.basedOnSources',
+                  { count: verifiedSourceCount }
+                )}
+              </div>
+            )}
+          </div>
           <div className="folio-research-confidence-ring" style={{ '--confidence': `${confidence * 3.6}deg` } as React.CSSProperties}>
             <span>{report ? `${confidence}%` : '—'}</span>
           </div>
         </div>
-        <DecisionRow label={t('research.workspace.horizon')} value="—" />
-        <DecisionRow label={t('research.workspace.priceTarget')} value="—" />
-        <DecisionRow label={t('research.workspace.potentialReturn')} value="—" />
+        <DecisionRow
+          label={t('research.workspace.consensus')}
+          value={
+            ratingSummary.consensusKey
+              ? t(`research.rating.${ratingSummary.consensusKey}`)
+              : '—'
+          }
+        />
+        <DecisionRow
+          label={t('research.workspace.priceTarget')}
+          value={ratingSummary.targetPriceText}
+          testId="decision-price-target"
+        />
+        <DecisionRow
+          label={t('research.workspace.potentialReturn')}
+          value={ratingSummary.impliedReturnText}
+          tone={ratingSummary.impliedTone}
+          testId="decision-potential-return"
+        />
+        {ratingSummary.targetRangeText !== '—' && (
+          <DecisionRow
+            label={t('research.workspace.targetRange')}
+            value={ratingSummary.targetRangeText}
+          />
+        )}
         <DecisionRow label={t('research.workspace.keyRisk')} value={report?.risks[0] ?? '—'} multiline />
         <div id="research-thesis" className="folio-research-next-action-block">
           <div className="folio-research-next-action-label">{t('research.workspace.nextAction')}</div>
@@ -291,7 +422,7 @@ export const ResearchMarketWorkspace: React.FC<ResearchMarketWorkspaceProps> = (
         </div>
         <div className="folio-research-source-count">
           <span>{t('research.workspace.sources')}</span>
-          <strong>{evidenceRows.length || '—'}</strong>
+          <strong>{(report ? verifiedSourceCount : evidenceRows.length) || '—'}</strong>
         </div>
       </aside>
     </section>
@@ -305,10 +436,25 @@ const ResearchStat: React.FC<{ label: string; value: string }> = ({ label, value
   </div>
 );
 
-const DecisionRow: React.FC<{ label: string; value: string; multiline?: boolean }> = ({ label, value, multiline = false }) => (
-  <div className={`folio-research-decision-row ${multiline ? 'folio-research-decision-row--multiline' : ''}`}>
+const DECISION_TONE_CLASS: Record<DeltaTone, string> = {
+  positive: 'text-positive',
+  negative: 'text-negative',
+  neutral: '',
+};
+
+const DecisionRow: React.FC<{
+  label: string;
+  value: string;
+  multiline?: boolean;
+  tone?: DeltaTone;
+  testId?: string;
+}> = ({ label, value, multiline = false, tone = 'neutral', testId }) => (
+  <div
+    className={`folio-research-decision-row ${multiline ? 'folio-research-decision-row--multiline' : ''}`}
+    data-testid={testId}
+  >
     <span>{label}</span>
-    <strong>{value}</strong>
+    <strong className={DECISION_TONE_CLASS[tone]}>{value}</strong>
   </div>
 );
 
