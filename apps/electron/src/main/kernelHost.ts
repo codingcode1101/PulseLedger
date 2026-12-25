@@ -694,6 +694,21 @@ export class AgentKernelHost {
     return this.marketData.getNews(requireString(symbol, 'symbol').toUpperCase());
   }
 
+  getFinancialReport(input: unknown) {
+    if (typeof input === 'string') {
+      return this.marketData.getFinancialReport(requireString(input, 'symbol').toUpperCase());
+    }
+    const req = requireObject(input);
+    const symbol = requireString(req.symbol, 'symbol').toUpperCase();
+    const kind =
+      req.kind === 'IS' || req.kind === 'BS' || req.kind === 'CF' || req.kind === 'ALL'
+        ? req.kind
+        : 'ALL';
+    const report =
+      typeof req.report === 'string' && req.report.trim() !== '' ? req.report.trim() : undefined;
+    return this.marketData.getFinancialReport(symbol, kind, report);
+  }
+
   async getLongBridgeStatus() {
     const status = await this.marketData.getLongBridgeStatus();
     const message = status.available

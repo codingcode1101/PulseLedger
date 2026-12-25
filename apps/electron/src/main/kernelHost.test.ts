@@ -73,6 +73,9 @@ class FakeMarketDataService {
 
   async getStaticInfo(symbol: string) { return { symbol, name: 'Apple Inc.' }; }
   async getMarketStatus() { return [{ market: 'US', status: 'Open' }]; }
+  async getFinancialReport(symbol: string, _kind?: string, report?: string) {
+    return { symbol, report: report ?? 'qf', statements: {} };
+  }
 
   async getPortfolio() {
     return {

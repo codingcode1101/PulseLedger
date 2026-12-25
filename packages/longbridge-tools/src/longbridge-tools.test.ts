@@ -366,4 +366,25 @@ describe('LongBridge status', () => {
       error: { code: 'LONGBRIDGE_RATE_LIMITED' },
     });
   });
+
+  it('normalizes Windows cmd.exe missing-command failures (including GBK mojibake) to LONGBRIDGE_NOT_INSTALLED without leaking raw stderr', async () => {
+    execaHandler = async () => {
+      throw Object.assign(
+        new Error("Command failed with exit code 1: longbridge --version 'longbridge' \ufffd\ufffd\ufffd\ufffd\ufffd\u06b2\ufffd\ufffd\ufffd\ufffd\u03aa\ufffd\ufffd"),
+        { exitCode: 1 }
+      );
+    };
+
+    const status = await getLongBridgeStatus();
+    expect(status).toMatchObject({
+      installed: false,
+      authed: false,
+      available: false,
+      status: 'not_installed',
+      error: {
+        code: 'LONGBRIDGE_NOT_INSTALLED',
+        message: 'LongBridge CLI is not installed or not on PATH',
+      },
+    });
+  });
 });

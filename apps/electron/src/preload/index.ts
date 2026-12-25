@@ -44,6 +44,11 @@ export interface ElectronAPI {
     getCalcIndex: (symbol: string) => Promise<unknown>;
     getMarketStatus: () => Promise<unknown>;
     getNews: (symbol: string) => Promise<unknown>;
+    getFinancialReport: (request: {
+      symbol: string;
+      kind?: 'IS' | 'BS' | 'CF' | 'ALL';
+      report?: string;
+    }) => Promise<unknown>;
   };
   longbridge: {
     getStatus: () => Promise<unknown>;
@@ -243,6 +248,11 @@ const electronAPI: ElectronAPI = {
     getCalcIndex: (symbol: string) => ipcRenderer.invoke('market:getCalcIndex', symbol),
     getMarketStatus: () => ipcRenderer.invoke('market:getMarketStatus'),
     getNews: (symbol: string) => ipcRenderer.invoke('market:getNews', symbol),
+    getFinancialReport: (request: {
+      symbol: string;
+      kind?: 'IS' | 'BS' | 'CF' | 'ALL';
+      report?: string;
+    }) => ipcRenderer.invoke('market:getFinancialReport', request),
   },
   longbridge: {
     getStatus: () => ipcRenderer.invoke('longbridge:getStatus'),

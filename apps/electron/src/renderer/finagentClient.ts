@@ -57,6 +57,8 @@ function createElectronClient(): FinagentClient {
       getCalcIndex: (symbol) => ipcResult(window.electronAPI.market.getCalcIndex(symbol)),
       getMarketStatus: () => ipcResult(window.electronAPI.market.getMarketStatus()),
       getNews: (symbol) => ipcResult(window.electronAPI.market.getNews(symbol)),
+      getFinancialReport: (request) =>
+        ipcResult(window.electronAPI.market.getFinancialReport(request)),
     },
     longbridge: {
       getStatus: () => ipcResult(window.electronAPI.longbridge.getStatus()),

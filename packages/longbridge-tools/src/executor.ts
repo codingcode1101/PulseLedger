@@ -37,7 +37,14 @@ export function normalizeLongBridgeError(error: unknown): LongBridgeError {
     const execaError = error as ExecaLikeError;
     const details = `${error.message}\n${execaError.stderr ?? ''}\n${execaError.stdout ?? ''}`.toLowerCase();
 
-    if (execaError.code === 'ENOENT' || details.includes('enoent')) {
+    if (
+      execaError.code === 'ENOENT' ||
+      details.includes('enoent') ||
+      details.includes('is not recognized as an internal or external command') ||
+      details.includes('不是内部或外部命令') ||
+      details.includes('command not found') ||
+      /'longbridge'\s+[^\n]*\ufffd/.test(details)
+    ) {
       return new LongBridgeError('LongBridge CLI is not installed or not on PATH', 'LONGBRIDGE_NOT_INSTALLED');
     }
     if (execaError.timedOut || details.includes('timed out') || details.includes('timeout')) {

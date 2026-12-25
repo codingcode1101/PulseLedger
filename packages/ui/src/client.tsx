@@ -14,6 +14,7 @@ import type {
   EvaluationResultRecord,
   EvaluationRun,
   EvaluationSettings,
+  FinancialReport,
   InvestmentThesis,
   Kline,
   KlineRequest,
@@ -207,6 +208,11 @@ export interface FinagentClient {
     getCalcIndex: (symbol: string) => Promise<ApiResult<CalcIndex>>;
     getMarketStatus: () => Promise<ApiResult<MarketStatus[]>>;
     getNews: (symbol: string) => Promise<ApiResult<NewsItem[]>>;
+    getFinancialReport?: (request: {
+      symbol: string;
+      kind?: 'IS' | 'BS' | 'CF' | 'ALL';
+      report?: string;
+    }) => Promise<ApiResult<FinancialReport>>;
   };
   longbridge: {
     getStatus: () => Promise<ApiResult<LongBridgeStatus>>;
@@ -338,6 +344,7 @@ export const fallbackClient: FinagentClient = {
     getCalcIndex: missingClient('market.getCalcIndex'),
     getMarketStatus: missingClient('market.getMarketStatus'),
     getNews: missingClient('market.getNews'),
+    getFinancialReport: missingClient('market.getFinancialReport'),
   },
   longbridge: {
     getStatus: missingClient('longbridge.getStatus'),

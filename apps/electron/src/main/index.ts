@@ -177,6 +177,10 @@ ipcMain.handle('market:getNews', async (_event, symbol: unknown) =>
   toIpcResult(() => agentKernelHost.getNews(symbol))
 );
 
+ipcMain.handle('market:getFinancialReport', async (_event, input: unknown) =>
+  toIpcResult(() => agentKernelHost.getFinancialReport(input))
+);
+
 ipcMain.handle('longbridge:getStatus', async () =>
   toIpcResult(() => agentKernelHost.getLongBridgeStatus())
 );

@@ -23,9 +23,9 @@ var __toCommonJS = (from) => {
 };
 var __moduleCache;
 
-// apps/electron/src/preload/index.ts
-var exports_preload = {};
-module.exports = __toCommonJS(exports_preload);
+// src/preload/index.ts
+var exports_index = {};
+module.exports = __toCommonJS(exports_index);
 var import_electron = require("electron");
 var electronAPI = {
   window: {
@@ -70,7 +70,8 @@ var electronAPI = {
     getStaticInfo: (symbol) => import_electron.ipcRenderer.invoke("market:getStaticInfo", symbol),
     getCalcIndex: (symbol) => import_electron.ipcRenderer.invoke("market:getCalcIndex", symbol),
     getMarketStatus: () => import_electron.ipcRenderer.invoke("market:getMarketStatus"),
-    getNews: (symbol) => import_electron.ipcRenderer.invoke("market:getNews", symbol)
+    getNews: (symbol) => import_electron.ipcRenderer.invoke("market:getNews", symbol),
+    getFinancialReport: (request) => import_electron.ipcRenderer.invoke("market:getFinancialReport", request)
   },
   longbridge: {
     getStatus: () => import_electron.ipcRenderer.invoke("longbridge:getStatus")
