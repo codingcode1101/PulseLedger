@@ -5,6 +5,7 @@ import type {
   IntradayData,
   Kline,
   Market,
+  NewsItem,
   ProviderError,
   ProviderHealth,
   ProviderPermission,
@@ -46,6 +47,7 @@ const CAPABILITIES: readonly CapabilityId[] = [
   'market.intraday',
   'company.profile',
   'company.valuation',
+  'research.news',
 ];
 
 const PERMISSIONS: readonly ProviderPermission[] = [
@@ -59,6 +61,7 @@ const USER_AGENT =
 const DEFAULT_QT_ORIGIN = 'https://qt.gtimg.cn';
 const DEFAULT_WEB_KLINE_ORIGIN = 'https://web.ifzq.gtimg.cn';
 const DEFAULT_MKLINE_ORIGIN = 'https://ifzq.gtimg.cn';
+const DEFAULT_NEWS_ORIGIN = 'https://proxy.finance.qq.com';
 
 const MINUTE_PERIOD_MAP: Partial<Record<ParsedKlineRequest['period'], string>> = {
   '1m': 'm1',
@@ -401,6 +404,35 @@ export class TencentFinancialDataProvider implements FinancialDataProvider {
           provenance: provenance(latest ? latest.timestamp * 1000 : undefined),
         };
       }
+      case 'research.news': {
+        const origin = await this.resolveOrigin(DEFAULT_NEWS_ORIGIN);
+        const newsUrl = `${origin}/ifzqgtimg/appstock/news/info/search?symbol=${encodeURIComponent(parsed.tencentCode)}&page=1&n=12&type=2`;
+        const noticeUrl = `${origin}/ifzqgtimg/appstock/news/info/search?symbol=${encodeURIComponent(parsed.tencentCode)}&page=1&n=8&type=0`;
+        const settled = await Promise.allSettled([
+          this.fetchJson(newsUrl, signal),
+          this.fetchJson(noticeUrl, signal),
+        ]);
+        const fulfilled = settled
+          .filter((r): r is PromiseFulfilledResult<Record<string, unknown>> => r.status === 'fulfilled')
+          .map((r) => r.value);
+        if (fulfilled.length === 0) {
+          const firstRejected = settled.find(
+            (r): r is PromiseRejectedResult => r.status === 'rejected'
+          );
+          throw firstRejected?.reason ?? new ProviderHttpError({
+            code: 'NETWORK_ERROR',
+            message: 'Could not reach Tencent Finance news.',
+            retryable: true,
+          });
+        }
+        const news = mapTencentNews(parsed, fulfilled);
+        const latest = news[0];
+        return {
+          ok: true,
+          data: news,
+          provenance: provenance(latest ? latest.timestamp * 1000 : undefined),
+        };
+      }
       default:
         return { ok: false, error: UNSUPPORTED };
     }
@@ -637,6 +669,67 @@ function mapTencentIntraday(parsed: ParsedCnHkSymbol, body: Record<string, unkno
   }
   points.sort((a, b) => a.timestamp - b.timestamp);
   return points;
+}
+
+function mapTencentNews(
+  parsed: ParsedCnHkSymbol,
+  bodies: Record<string, unknown>[]
+): NewsItem[] {
+  const items: NewsItem[] = [];
+  const seenUrls = new Set<string>();
+  const seenIds = new Set<string>();
+
+  for (const body of bodies) {
+    if (body.code !== undefined && body.code !== 0) continue;
+    const data = isRecord(body.data) ? body.data : null;
+    const rows = data && Array.isArray(data.data) ? data.data : [];
+    for (const entry of rows) {
+      if (!isRecord(entry)) continue;
+      const rawId = typeof entry.id === 'string' && entry.id.trim() !== '' ? entry.id.trim() : '';
+      const title =
+        typeof entry.title === 'string' ? entry.title.replace(/\s+/g, ' ').trim() : '';
+      const timeStr =
+        typeof entry.time === 'string' && entry.time.trim() !== ''
+          ? entry.time
+          : typeof entry.create_time === 'string'
+            ? entry.create_time
+            : '';
+      const timestamp = parseCnHkTimestamp(timeStr);
+      if (!title || timestamp === undefined) continue;
+
+      const id = rawId ? `tx-news-${rawId}` : `tx-news-${timestamp}-${items.length}`;
+      if (seenIds.has(id)) continue;
+
+      const rawUrl = typeof entry.url === 'string' ? entry.url.trim() : '';
+      // Ensure every item has a non-empty, unique URL so retrieval deduplication never collapses distinct notices.
+      const url = rawUrl.startsWith('http://')
+        ? `https://${rawUrl.slice('http://'.length)}`
+        : rawUrl.startsWith('https://')
+          ? rawUrl
+          : `https://gu.qq.com/${parsed.tencentCode}/notice/${encodeURIComponent(rawId || String(timestamp))}`;
+      if (seenUrls.has(url)) continue;
+
+      const src = typeof entry.src === 'string' ? entry.src.trim() : '';
+      const typeStr = typeof entry.typeStr === 'string' ? entry.typeStr.trim() : '';
+      const rawSummary = typeof entry.summary === 'string' ? entry.summary.trim() : '';
+      const badge = src || typeStr;
+      const summary = badge && rawSummary ? `[${badge}] ${rawSummary}` : rawSummary || badge;
+
+      seenIds.add(id);
+      seenUrls.add(url);
+      items.push({
+        id,
+        title,
+        summary,
+        url,
+        timestamp,
+        symbols: [parsed.displaySymbol],
+      });
+    }
+  }
+
+  items.sort((a, b) => b.timestamp - a.timestamp);
+  return items.slice(0, 15);
 }
 
 function provenance(marketTime?: number): ProviderProvenance {

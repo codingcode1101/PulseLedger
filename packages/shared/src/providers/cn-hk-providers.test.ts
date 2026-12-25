@@ -11,6 +11,12 @@ import {
   type ProviderResult,
 } from '@finagent/core';
 import { createFullRegistry } from '../capabilities/index.ts';
+import { buildComparison } from '../compare/index.ts';
+import { CapabilityExecutor } from '../capabilities/executor.ts';
+import { LocalResearchSynthesizer } from '../research/synthesizer-local.ts';
+import { ResearchReportRepository } from '../research/repository.ts';
+import { ResearchService } from '../research/service.ts';
+import { ScreeningRunRepository, ScreeningService } from '../screening/index.ts';
 import { JsonFileStore } from '../storage/json-file-store.ts';
 import { parseCnHkSymbol, parseCnHkTimestamp } from './cn-hk-symbol.ts';
 import { EastmoneyFinancialDataProvider } from './eastmoney/index.ts';
@@ -467,5 +473,356 @@ describe('Multi-market ProviderRouter + CapabilityRegistry provenance integratio
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Phase 2: CN/HK research.news, company.financials, Compare, Screening & Deep Research', () => {
+  const SAMPLE_CN_GINCOME = {
+    result: {
+      data: [
+        {
+          SECUCODE: '300750.SZ',
+          REPORT_DATE: '2026-09-30 00:00:00',
+          NOTICE_DATE: '2026-10-21 00:00:00',
+          CURRENCY: 'CNY',
+          TOTAL_OPERATE_INCOME: 442_137_424_000,
+          TOTAL_OPERATE_INCOME_YOY: 56.1926,
+          OPERATE_COST: 341_695_013_000,
+          FINANCE_EXPENSE: 0, // explicit zero must stay 0
+          RESEARCH_EXPENSE: null, // missing must omit `value`
+          OPERATE_PROFIT: 80_933_059_000,
+          PARENT_NETPROFIT: 64_530_063_000,
+          PARENT_NETPROFIT_YOY: 31.6024,
+          BASIC_EPS: 14.13,
+        },
+        {
+          SECUCODE: '300750.SZ',
+          REPORT_DATE: '2025-12-31 00:00:00',
+          NOTICE_DATE: '2026-03-20 00:00:00',
+          CURRENCY: 'CNY',
+          TOTAL_OPERATE_INCOME: 400_917_000_000,
+          TOTAL_OPERATE_INCOME_YOY: 12.5,
+          PARENT_NETPROFIT: 50_745_000_000,
+          BASIC_EPS: 11.58,
+        },
+      ],
+    },
+  };
+
+  const SAMPLE_CN_MAINFINA = {
+    result: {
+      data: [
+        {
+          REPORT_DATE: '2026-09-30 00:00:00',
+          XSMLL: 24.85,
+          XSJLL: 15.72,
+          ROEJQ: 21.4,
+        },
+        {
+          REPORT_DATE: '2025-12-31 00:00:00',
+          XSMLL: 23.1,
+          XSJLL: 14.2,
+          ROEJQ: 19.8,
+        },
+      ],
+    },
+  };
+
+  const SAMPLE_CN_GBALANCE = {
+    result: {
+      data: [
+        {
+          REPORT_DATE: '2026-09-30 00:00:00',
+          NOTICE_DATE: '2026-10-21 00:00:00',
+          TOTAL_ASSETS: 1_183_173_567_000,
+          TOTAL_ASSETS_YOY: 32.04,
+          MONETARYFUNDS: 369_813_786_000,
+          TOTAL_LIABILITIES: 759_956_800_000,
+          TOTAL_PARENT_EQUITY: 386_880_990_000,
+        },
+      ],
+    },
+  };
+
+  const SAMPLE_CN_GCASHFLOW = {
+    result: {
+      data: [
+        {
+          REPORT_DATE: '2026-09-30 00:00:00',
+          NETCASH_OPERATE: 61_625_487_000,
+          NETCASH_INVEST: -57_425_825_000,
+          NETCASH_FINANCE: 35_239_952_000,
+          END_CCE: 333_397_571_000,
+        },
+      ],
+    },
+  };
+
+  const SAMPLE_HK_MAININDICATOR = {
+    result: {
+      data: [
+        {
+          SECUCODE: '00700.HK',
+          REPORT_DATE: '2026-09-30 00:00:00',
+          CURRENCY: 'HKD',
+          OPERATE_INCOME: 608_579_000_000,
+          OPERATE_INCOME_YOY: 11.82,
+          GROSS_PROFIT: 345_609_000_000,
+          GROSS_PROFIT_YOY: 9.96,
+          OPERATE_PROFIT: 193_798_000_000,
+          PRETAX_PROFIT: 217_850_000_000,
+          HOLDER_PROFIT: 177_727_000_000,
+          HOLDER_PROFIT_YOY: 6.69,
+          BASIC_EPS: 19.697,
+          DILUTED_EPS: 19.354,
+          GROSS_PROFIT_RATIO: 56.79,
+          NET_PROFIT_RATIO: 29.99,
+          ROE_AVG: 18.5,
+          ROA: 8.1,
+          TOTAL_ASSETS: 2_346_717_000_000,
+          TOTAL_LIABILITIES: 1_048_773_000_000,
+          TOTAL_PARENT_EQUITY: 1_211_581_000_000,
+          DEBT_ASSET_RATIO: 44.69,
+          CURRENT_RATIO: 1.3,
+          NETCASH_OPERATE: 156_713_000_000,
+          NETCASH_INVEST: -122_357_000_000,
+          NETCASH_FINANCE: 60_910_000_000,
+          END_CASH: 231_717_000_000,
+        },
+      ],
+    },
+  };
+
+  it('maps CN and HK three-statement financials, preserves missing vs explicit zero, and feeds Compare + Screening + Deep Research', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'folio-cn-hk-p2-'));
+    try {
+      const eastmoney = new EastmoneyFinancialDataProvider({
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.includes('/api/qt/stock/get')) {
+            if (url.includes('116.00700')) return jsonResponse(SAMPLE_EM_SNAPSHOT_HK);
+            return jsonResponse({
+              rc: 0,
+              data: {
+                ...SAMPLE_EM_SNAPSHOT_SH.data,
+                f43: 207.36,
+                f60: 206.41,
+                f57: '300750',
+                f58: '宁德时代',
+                f164: 14.5,
+                f167: 2.48,
+                f126: 1.8,
+              },
+            });
+          }
+          if (url.includes('/api/qt/stock/kline/get')) {
+            return jsonResponse({
+              data: {
+                klines: [
+                  '2026-11-25,190.00,195.00,196.00,189.00,100000,1950000000.00',
+                  '2026-12-24,204.00,206.41,208.00,203.00,110000,2270000000.00',
+                  '2026-12-25,206.20,207.36,208.20,205.60,127355,2637274045.00',
+                ],
+              },
+            });
+          }
+          if (url.includes('RPT_F10_FINANCE_GINCOME')) return jsonResponse(SAMPLE_CN_GINCOME);
+          if (url.includes('RPT_F10_FINANCE_MAINFINADATA')) return jsonResponse(SAMPLE_CN_MAINFINA);
+          if (url.includes('RPT_F10_FINANCE_GBALANCE')) return jsonResponse(SAMPLE_CN_GBALANCE);
+          if (url.includes('RPT_F10_FINANCE_GCASHFLOW')) return jsonResponse(SAMPLE_CN_GCASHFLOW);
+          if (url.includes('RPT_HKF10_FN_MAININDICATOR')) return jsonResponse(SAMPLE_HK_MAININDICATOR);
+          if (url.includes('/api/security/ann')) {
+            return jsonResponse({
+              data: {
+                list: [
+                  {
+                    art_code: 'AN20261224001',
+                    title_ch: '<em>宁德时代</em>:2026年三季度分红实施公告',
+                    display_time: '2026-12-24 18:00:00:123',
+                    columns: [{ column_name: '权益分派' }],
+                  },
+                ],
+              },
+            });
+          }
+          if (url.includes('/search/jsonp')) {
+            return textResponse(
+              'cb(' +
+                JSON.stringify({
+                  code: 0,
+                  result: {
+                    cmsArticleWebOld: [
+                      {
+                        code: '20261225999',
+                        title: '<em>腾讯控股</em>AI业务加速增长',
+                        content: '游戏与广告毛利率持续提升',
+                        mediaName: '财经快讯',
+                        date: '2026-12-25 10:30:00',
+                        url: 'https://finance.eastmoney.com/a/20261225999.html',
+                      },
+                    ],
+                  },
+                }) +
+                ')'
+            );
+          }
+          return jsonResponse({}, 404);
+        },
+      });
+
+      const router = new ProviderRouter();
+      router.register(eastmoney);
+      const resolver = new InstrumentResolver(DEFAULT_INSTRUMENT_CATALOG);
+      const registry = createFullRegistry(
+        createRouterFetchers(router, {
+          resolve: (q, opts) => resolver.resolve(q, opts),
+        })
+      );
+
+      // 1. Verify missing vs explicit zero + annual report filter ('af')
+      const finCap = registry.get('company.financials')!;
+      const cnFin = await finCap.execute({ symbol: '300750.SZ', kind: 'ALL' });
+      expect(cnFin.provenance.provider).toBe('eastmoney');
+      expect(cnFin.provenance.instrumentId).toBe('XSHE:300750');
+
+      const wire = JSON.parse(JSON.stringify(cnFin.data)) as {
+        statements: {
+          IS: { indicators: Array<{ accounts: Array<{ field: string; values: Array<Record<string, unknown>> }> }> };
+          BS: { indicators: unknown[] };
+          CF: { indicators: unknown[] };
+        };
+      };
+      const isAccounts = wire.statements.IS.indicators.flatMap((i) => i.accounts);
+      const finExp = isAccounts.find((a) => a.field === 'FinanceExpense')!.values[0];
+      const rndExp = isAccounts.find((a) => a.field === 'ResearchExpense')!.values[0];
+      expect(finExp.value).toBe(0);
+      expect(rndExp).not.toHaveProperty('value');
+
+      const annualOnly = await finCap.execute({ symbol: '300750.SZ', kind: 'IS', report: 'af' });
+      const annualPeriods = (annualOnly.data as { statements: { IS: { indicators: Array<{ periods: string[] }> } } })
+        .statements.IS.indicators[0].periods;
+      expect(annualPeriods).toEqual(['FY 2025']);
+
+      // 2. Verify Compare extracts Revenue Growth YoY, Gross Margin, and ROE for both CN & HK!
+      const comparison = await buildComparison(['300750.SZ', '0700.HK'], registry);
+      const rowByMetric = new Map(comparison.rows.map((r) => [r.metric, r.cells]));
+      expect(Number(rowByMetric.get('Revenue Growth')?.['300750.SZ']?.value)).toBeCloseTo(56.19, 1);
+      expect(Number(rowByMetric.get('Gross Margin')?.['300750.SZ']?.value)).toBeCloseTo(24.85, 1);
+      expect(Number(rowByMetric.get('ROE')?.['300750.SZ']?.value)).toBeCloseTo(21.4, 1);
+      expect(Number(rowByMetric.get('Revenue Growth')?.['0700.HK']?.value)).toBeCloseTo(11.82, 1);
+      expect(Number(rowByMetric.get('Gross Margin')?.['0700.HK']?.value)).toBeCloseTo(56.79, 1);
+      expect(Number(rowByMetric.get('ROE')?.['0700.HK']?.value)).toBeCloseTo(18.5, 1);
+
+      // 3. Verify Discover `quality-growth` screen matches CN/HK symbols from real statements!
+      const screening = new ScreeningService({
+        registry,
+        executor: new CapabilityExecutor(),
+        repository: new ScreeningRunRepository(new JsonFileStore(dir)),
+      });
+      const screenRun = await screening.runScreening({
+        strategy: 'quality-growth',
+        universe: ['300750.SZ', '0700.HK'],
+        limit: 10,
+      });
+      expect(screenRun.candidates.map((c) => c.symbol).sort()).toEqual(['0700.HK', '300750.SZ']);
+
+      // 4. Verify Deep Research (`ResearchService`) runs end-to-end on `0700.HK` with 7/10 capabilities succeeding!
+      const research = new ResearchService({
+        registry,
+        synthesizer: new LocalResearchSynthesizer(),
+        repository: new ResearchReportRepository(new JsonFileStore(dir)),
+      });
+      const { id: runId } = await research.start('0700.HK');
+      let run = await research.getRun(runId);
+      for (let i = 0; i < 80 && !run?.reportId; i += 1) {
+        await new Promise((r) => setTimeout(r, 15));
+        run = await research.getRun(runId);
+      }
+      expect(run?.reportId).toBeDefined();
+      const report = await research.getReport(run!.reportId!);
+      expect(report).toBeDefined();
+      const succeededCaps = (report?.capabilityRuns ?? [])
+        .filter((r) => r.status === 'success')
+        .map((r) => r.capabilityId);
+      expect(succeededCaps).toEqual(
+        expect.arrayContaining([
+          'company.profile',
+          'market.quote',
+          'market.kline',
+          'company.valuation',
+          'company.financials',
+          'research.news',
+          'market.capitalFlow',
+        ])
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails over research.news from Eastmoney to Tencent Finance with authentic provenance and unique HTTPS URLs', async () => {
+    const eastmoney = new EastmoneyFinancialDataProvider({
+      fetchImpl: async () => jsonResponse({}, 503),
+    });
+    const tencent = new TencentFinancialDataProvider({
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes('type=2')) {
+          return jsonResponse({
+            code: 0,
+            data: {
+              data: [
+                {
+                  id: 'nes001',
+                  title: '大行上调贵州茅台目标价',
+                  time: '2026-12-25 11:03:00',
+                  url: 'http://gu.qq.com/news/nes001',
+                  src: '投研快讯',
+                },
+              ],
+            },
+          });
+        }
+        return jsonResponse({
+          code: 0,
+          data: {
+            data: [
+              {
+                id: 'nos002',
+                title: '贵州茅台2026年中期权益分派实施公告',
+                time: '2026-12-11 17:04:51',
+                url: '',
+                typeStr: '公告',
+              },
+            ],
+          },
+        });
+      },
+    });
+
+    const router = new ProviderRouter();
+    router.register(eastmoney);
+    router.register(tencent);
+    const resolver = new InstrumentResolver(DEFAULT_INSTRUMENT_CATALOG);
+    const registry = createFullRegistry(
+      createRouterFetchers(router, {
+        resolve: (q, opts) => resolver.resolve(q, opts),
+      })
+    );
+
+    const newsCap = registry.get('research.news')!;
+    const res = await newsCap.execute({ symbol: '600519.SH' });
+
+    expect(res.provenance.provider).toBe('tencent');
+    expect(res.provenance.providerName).toBe('Tencent Finance');
+    expect(res.provenance.instrumentId).toBe('XSHG:600519');
+    expect(res.provenance.failoverTrail?.[0]).toMatchObject({
+      providerId: 'eastmoney',
+      code: 'UPSTREAM_ERROR',
+    });
+    const items = res.data as Array<{ id: string; url: string; title: string }>;
+    expect(items).toHaveLength(2);
+    expect(items[0].url).toBe('https://gu.qq.com/news/nes001');
+    expect(items[1].url).toContain('https://gu.qq.com/sh600519/notice/nos002');
   });
 });

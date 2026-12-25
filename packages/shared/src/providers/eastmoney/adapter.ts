@@ -27,6 +27,7 @@ import {
 } from '../cn-hk-symbol.ts';
 import { stampProviderResult } from '../instrument.ts';
 import { TtlCache } from '../massive/cache.ts';
+import { fetchEastmoneyFinancialReport, fetchEastmoneyNews } from './financials.ts';
 
 /**
  * Eastmoney public market-data adapter for China A-shares (`SH`/`SZ`) and Hong
@@ -47,6 +48,8 @@ const CAPABILITIES: readonly CapabilityId[] = [
   'company.profile',
   'company.valuation',
   'market.capitalFlow',
+  'research.news',
+  'company.financials',
 ];
 
 const PERMISSIONS: readonly ProviderPermission[] = [
@@ -327,6 +330,36 @@ export class EastmoneyFinancialDataProvider implements FinancialDataProvider {
     return parsed;
   }
 
+  private async fetchText(
+    url: string,
+    signal?: AbortSignal,
+    referer = 'https://quote.eastmoney.com/'
+  ): Promise<string> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        headers: {
+          Accept: '*/*',
+          'User-Agent': USER_AGENT,
+          Referer: referer,
+        },
+        redirect: 'follow',
+        signal,
+      });
+    } catch (error) {
+      if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+      throw new ProviderHttpError({
+        code: 'NETWORK_ERROR',
+        message: 'Could not reach Eastmoney.',
+        retryable: true,
+      });
+    }
+    if (!response.ok) {
+      throw new ProviderHttpError(mapHttpStatus(response.status));
+    }
+    return response.text();
+  }
+
   private async fetchAndMap(
     capabilityId: CapabilityId,
     parsed: ParsedCnHkSymbol,
@@ -383,6 +416,66 @@ export class EastmoneyFinancialDataProvider implements FinancialDataProvider {
           provenance: provenance(latest ? latest.timestamp * 1000 : undefined),
         };
       }
+      case 'research.news': {
+        const customOrigin = await this.getEndpoint?.();
+        const cleanCustom =
+          typeof customOrigin === 'string' && customOrigin.trim().startsWith('https://')
+            ? customOrigin.trim().replace(/\/+$/, '')
+            : undefined;
+        // Best-effort stock name enrichment from cached snapshot (or optional instrument name).
+        const cachedSnap = this.snapshotCache.get(parsed.eastmoneySecid);
+        const snapName =
+          typeof cachedSnap?.f58 === 'string' && cachedSnap.f58.trim() !== ''
+            ? cachedSnap.f58.trim()
+            : isRecord(input) &&
+                isRecord(input.instrument) &&
+                typeof input.instrument.name === 'string'
+              ? input.instrument.name.trim()
+              : undefined;
+        const news = await fetchEastmoneyNews({
+          parsed,
+          stockName: snapName,
+          ...(cleanCustom ? { anoticeOrigin: cleanCustom, searchOrigin: cleanCustom } : {}),
+          fetchJson: (u, s) => this.fetchJson(u, s),
+          fetchText: (u, s, ref) => this.fetchText(u, s, ref),
+          signal,
+        });
+        const latest = news[0];
+        return {
+          ok: true,
+          data: news,
+          provenance: provenance(latest ? latest.timestamp * 1000 : undefined),
+        };
+      }
+      case 'company.financials': {
+        const customOrigin = await this.getEndpoint?.();
+        const cleanCustom =
+          typeof customOrigin === 'string' && customOrigin.trim().startsWith('https://')
+            ? customOrigin.trim().replace(/\/+$/, '')
+            : undefined;
+        const kind = isRecord(input) ? input.kind : undefined;
+        const reportPeriod = isRecord(input) ? input.report : undefined;
+        const report = await fetchEastmoneyFinancialReport({
+          parsed,
+          kind,
+          report: reportPeriod,
+          ...(cleanCustom ? { datacenterOrigin: cleanCustom } : {}),
+          fetchJson: (u, s) => this.fetchJson(u, s),
+          signal,
+        });
+        if (!report) {
+          throw new ProviderHttpError({
+            code: 'NOT_FOUND',
+            message: 'No financial statement data found for this symbol.',
+          });
+        }
+        const latestFpEnd = latestStatementTimestampSeconds(report);
+        return {
+          ok: true,
+          data: report,
+          provenance: provenance(latestFpEnd ? latestFpEnd * 1000 : undefined),
+        };
+      }
       default:
         return { ok: false, error: UNSUPPORTED };
     }
@@ -394,7 +487,33 @@ function buildCacheKey(capabilityId: CapabilityId, keySymbol: string, input: unk
     const opts = readCnHkKlineOptions(input);
     return `${capabilityId}:${keySymbol}:${opts?.period ?? '1d'}:${opts?.count ?? 100}`;
   }
+  if (capabilityId === 'company.financials') {
+    const kind = isRecord(input) && typeof input.kind === 'string' ? input.kind : 'ALL';
+    const rpt = isRecord(input) && typeof input.report === 'string' ? input.report : 'qf';
+    return `${capabilityId}:${keySymbol}:${kind}:${rpt}`;
+  }
   return `${capabilityId}:${keySymbol}`;
+}
+
+function latestStatementTimestampSeconds(report: {
+  statements: {
+    IS?: { indicators: Array<{ accounts: Array<{ values: Array<{ fpEnd: number }> }> }> };
+    BS?: { indicators: Array<{ accounts: Array<{ values: Array<{ fpEnd: number }> }> }> };
+    CF?: { indicators: Array<{ accounts: Array<{ values: Array<{ fpEnd: number }> }> }> };
+  };
+}): number | undefined {
+  let latest: number | undefined;
+  for (const stmt of [report.statements.IS, report.statements.BS, report.statements.CF]) {
+    for (const ind of stmt?.indicators ?? []) {
+      for (const acc of ind.accounts) {
+        const fp = acc.values[0]?.fpEnd;
+        if (typeof fp === 'number' && Number.isFinite(fp) && (!latest || fp > latest)) {
+          latest = fp;
+        }
+      }
+    }
+  }
+  return latest;
 }
 
 function mapHttpStatus(status: number): ProviderError {
