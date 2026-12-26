@@ -28,6 +28,11 @@ import {
 import { stampProviderResult } from '../instrument.ts';
 import { TtlCache } from '../massive/cache.ts';
 import { fetchEastmoneyFinancialReport, fetchEastmoneyNews } from './financials.ts';
+import {
+  fetchEastmoneyCalendarEvents,
+  fetchEastmoneyInstitutionRating,
+  isSupportedEastmoneyEventType,
+} from './ratings-calendar.ts';
 
 /**
  * Eastmoney public market-data adapter for China A-shares (`SH`/`SZ`) and Hong
@@ -50,6 +55,8 @@ const CAPABILITIES: readonly CapabilityId[] = [
   'market.capitalFlow',
   'research.news',
   'company.financials',
+  'company.ratings',
+  'research.events',
 ];
 
 const PERMISSIONS: readonly ProviderPermission[] = [
@@ -190,6 +197,10 @@ export class EastmoneyFinancialDataProvider implements FinancialDataProvider {
     if (signal?.aborted) return { ok: false, error: ABORTED };
     if (!CAPABILITIES.includes(capabilityId)) return { ok: false, error: UNSUPPORTED };
 
+    if (capabilityId === 'research.events') {
+      return this.executeCalendarEvents<T>(input, signal);
+    }
+
     const rawCallerSymbol = readInputSymbol(input);
     const bound = bindCnHkInput(input, EASTMONEY_PROVIDER_ID);
     if (!bound.ok) return { ok: false, error: bound.error };
@@ -266,6 +277,79 @@ export class EastmoneyFinancialDataProvider implements FinancialDataProvider {
       return custom.trim().replace(/\/+$/, '');
     }
     return DEFAULT_KLINE_ORIGIN;
+  }
+
+  private async executeCalendarEvents<T>(
+    input: unknown,
+    signal?: AbortSignal
+  ): Promise<ProviderResult<T>> {
+    const req = isRecord(input) ? input : {};
+    const rawEventType = req.eventType ?? 'financial';
+    if (!isSupportedEastmoneyEventType(rawEventType)) {
+      return {
+        ok: false,
+        error: {
+          code: 'UNSUPPORTED_CAPABILITY',
+          message: `Eastmoney calendar supports financial, report, and dividend events (received "${String(rawEventType)}").`,
+        },
+      };
+    }
+
+    const symbols = Array.isArray(req.symbols)
+      ? req.symbols.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      : undefined;
+    const cacheKey = `research.events:${rawEventType}:${(symbols ?? []).join(',')}:${String(req.start ?? '')}:${String(req.end ?? '')}:${String(req.count ?? '')}`;
+    const cached = this.cache.get(cacheKey);
+    if (cached) return cached as ProviderResult<T>;
+
+    try {
+      const customOrigin = await this.getEndpoint?.();
+      const cleanCustom =
+        typeof customOrigin === 'string' && customOrigin.trim().startsWith('https://')
+          ? customOrigin.trim().replace(/\/+$/, '')
+          : undefined;
+
+      const events = await fetchEastmoneyCalendarEvents({
+        eventType: rawEventType,
+        symbols,
+        start: req.start,
+        end: req.end,
+        count: req.count,
+        ...(cleanCustom
+          ? { datacenterOrigin: cleanCustom, datacenterWebOrigin: cleanCustom }
+          : {}),
+        fetchJson: (u, s) => this.fetchJson(u, s),
+        signal,
+      });
+      const result: ProviderResult<unknown> = {
+        ok: true,
+        data: events,
+        provenance: provenance(),
+      };
+      this.cache.set(cacheKey, result);
+      return result as ProviderResult<T>;
+    } catch (error) {
+      if (
+        signal?.aborted &&
+        signal.reason instanceof DOMException &&
+        signal.reason.name === 'TimeoutError'
+      ) {
+        return {
+          ok: false,
+          error: { code: 'TIMEOUT', message: 'Eastmoney request timed out.', retryable: true },
+        };
+      }
+      if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+        return { ok: false, error: ABORTED };
+      }
+      if (error instanceof ProviderHttpError) {
+        return { ok: false, error: error.providerError };
+      }
+      return {
+        ok: false,
+        error: { code: 'NETWORK_ERROR', message: 'Could not reach Eastmoney.', retryable: true },
+      };
+    }
   }
 
   private async fetchSnapshot(
@@ -474,6 +558,36 @@ export class EastmoneyFinancialDataProvider implements FinancialDataProvider {
           ok: true,
           data: report,
           provenance: provenance(latestFpEnd ? latestFpEnd * 1000 : undefined),
+        };
+      }
+      case 'company.ratings': {
+        const customOrigin = await this.getEndpoint?.();
+        const cleanCustom =
+          typeof customOrigin === 'string' && customOrigin.trim().startsWith('https://')
+            ? customOrigin.trim().replace(/\/+$/, '')
+            : undefined;
+        const rating = await fetchEastmoneyInstitutionRating({
+          parsed,
+          ...(cleanCustom
+            ? {
+                datacenterOrigin: cleanCustom,
+                emwebOrigin: cleanCustom,
+                reportApiOrigin: cleanCustom,
+              }
+            : {}),
+          fetchJson: (u, s) => this.fetchJson(u, s),
+          signal,
+        });
+        if (!rating) {
+          throw new ProviderHttpError({
+            code: 'NOT_FOUND',
+            message: 'No institutional rating coverage found for this symbol.',
+          });
+        }
+        return {
+          ok: true,
+          data: rating,
+          provenance: provenance(rating.updatedAt ? rating.updatedAt * 1000 : undefined),
         };
       }
       default:

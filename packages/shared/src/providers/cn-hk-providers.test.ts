@@ -826,3 +826,227 @@ describe('Phase 2: CN/HK research.news, company.financials, Compare, Screening &
     expect(items[1].url).toContain('https://gu.qq.com/sh600519/notice/nos002');
   });
 });
+
+describe('Direction A: Eastmoney CN/HK company.ratings & research.events', () => {
+  it('deduplicates broker target prices per institution for CN & HK ratings and stamps authentic eastmoney provenance', async () => {
+    const eastmoney = new EastmoneyFinancialDataProvider({
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes('/PC_HSF10/ProfitForecast/PageAjax?code=SH600519')) {
+          return jsonResponse({
+            pjtj: [
+              {
+                SECUCODE: '600519.SH',
+                DATE_TYPE_CODE: 4,
+                DATE_TYPE: '6月内',
+                COMPRE_RATING_NUM: 4.82,
+                COMPRE_RATING: '买入',
+                RATING_ORG_NUM: 34,
+                RATING_BUY_NUM: 26,
+                RATING_ADD_NUM: 8,
+                RATING_NEUTRAL_NUM: null,
+                RATING_REDUCE_NUM: null,
+                RATING_SALE_NUM: null,
+              },
+            ],
+            jgyc: [{ PUBLISH_DATE: '2026-12-20 00:00:00' }],
+          });
+        }
+        if (url.includes('/report/list') && url.includes('code=600519')) {
+          return jsonResponse({
+            hits: 3,
+            data: [
+              // Newer report from 群益证券 should supersede its older 1430 target.
+              {
+                orgCode: '80000119',
+                orgSName: '群益证券',
+                publishDate: '2026-11-02 00:00:00.000',
+                emRatingName: '增持',
+                indvInduName: '白酒Ⅱ',
+                indvAimPriceT: '1610.00',
+                indvAimPriceL: '1610.00',
+              },
+              {
+                orgCode: '80000119',
+                orgSName: '群益证券',
+                publishDate: '2026-08-18 00:00:00.000',
+                emRatingName: '持有',
+                indvAimPriceT: '1430.00',
+                indvAimPriceL: '1430.00',
+              },
+              {
+                orgCode: '80000222',
+                orgSName: '东兴证券',
+                publishDate: '2026-10-15 00:00:00.000',
+                emRatingName: '买入',
+                indvAimPriceT: '1716.96',
+                indvAimPriceL: '1716.96',
+              },
+            ],
+          });
+        }
+        if (url.includes('RPT_HKF10_INFO_ORGRATING')) {
+          return jsonResponse({
+            result: {
+              data: [
+                {
+                  SECUCODE: '00700.HK',
+                  ORG_CODE: '10088497',
+                  ORG_NAME: '交银国际',
+                  RATING_NAME_NEW: '买入',
+                  TARGET_PRICE: '488.0',
+                  PUBLISH_DATE: '2026-12-10 00:00:00',
+                  RATINGAVG: '买入',
+                },
+                {
+                  SECUCODE: '00700.HK',
+                  ORG_CODE: '10524166',
+                  ORG_NAME: '华兴证券',
+                  RATING_NAME_NEW: '买入',
+                  TARGET_PRICE: '600.0',
+                  PUBLISH_DATE: '2026-12-08 00:00:00',
+                  RATINGAVG: '买入',
+                },
+                {
+                  SECUCODE: '00700.HK',
+                  ORG_CODE: '10194966',
+                  ORG_NAME: '国盛证券',
+                  RATING_NAME_NEW: '买入',
+                  TARGET_PRICE: '615.0',
+                  PUBLISH_DATE: '2026-12-05 00:00:00',
+                  RATINGAVG: '买入',
+                },
+              ],
+            },
+          });
+        }
+        return jsonResponse({}, 404);
+      },
+    });
+
+    const router = new ProviderRouter();
+    router.register(eastmoney);
+    const resolver = new InstrumentResolver(DEFAULT_INSTRUMENT_CATALOG);
+    const registry = createFullRegistry(
+      createRouterFetchers(router, {
+        resolve: (q, opts) => resolver.resolve(q, opts),
+      })
+    );
+
+    const ratingsCap = registry.get('company.ratings')!;
+    const cnRes = await ratingsCap.execute({ symbol: '600519.SH' });
+    expect(cnRes.provenance.provider).toBe('eastmoney');
+    expect(cnRes.data).toMatchObject({
+      symbol: '600519.SH',
+      recommend: 'strong_buy',
+      // (1610.00 + 1716.96) / 2 = 1663.48 (superseded 1430.00 excluded!)
+      target: 1663.48,
+      analyst: {
+        industryName: '白酒Ⅱ',
+        lowestTarget: 1610,
+        highestTarget: 1716.96,
+        distribution: { buy: 34, hold: 0, sell: 0, strongBuy: 26, over: 8, total: 34 },
+      },
+      institutional: { currency: 'CNY' },
+    });
+
+    const hkRes = await ratingsCap.execute({ symbol: '0700.HK' });
+    expect(hkRes.provenance.provider).toBe('eastmoney');
+    expect(hkRes.data).toMatchObject({
+      symbol: '0700.HK',
+      recommend: 'strong_buy',
+      // (488 + 600 + 615) / 3 = 567.67
+      target: 567.67,
+      analyst: {
+        lowestTarget: 488,
+        highestTarget: 615,
+        distribution: { buy: 3, hold: 0, sell: 0, total: 3 },
+      },
+      institutional: { currency: 'HKD' },
+    });
+  });
+
+  it('merges CN disclosures, CN ex-dividends, and HK ex-dividends chronologically and pre-filters US-only symbol arrays', async () => {
+    expect(inferInputMarket({ symbols: ['AAPL.US', 'NVDA.US'] })).toBe('US');
+    expect(inferInputMarket({ symbols: ['600519.SH', '300750.SZ'] })).toBe('CN');
+    expect(inferInputMarket({ symbols: ['AAPL.US', '0700.HK', '600519.SH'] })).toBeUndefined();
+
+    const eastmoney = new EastmoneyFinancialDataProvider({
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes('RPT_PUBLIC_BS_APPOIN')) {
+          return jsonResponse({
+            result: {
+              data: [
+                {
+                  SECUCODE: '600519.SH',
+                  SECURITY_NAME_ABBR: '贵州茅台',
+                  REPORT_TYPE_NAME: '2026年 年报',
+                  APPOINT_PUBLISH_DATE: '2027-04-26 00:00:00',
+                  IS_PUBLISH: '0',
+                  TRADE_MARKET: '上交所主板',
+                },
+              ],
+            },
+          });
+        }
+        if (url.includes('RPT_SHAREBONUS_DET')) {
+          return jsonResponse({
+            result: {
+              data: [
+                {
+                  SECUCODE: '000596.SZ',
+                  SECURITY_NAME_ABBR: '古井贡酒',
+                  IMPL_PLAN_PROFILE: '10派10.00元(含税)',
+                  EQUITY_RECORD_DATE: '2026-12-25 00:00:00',
+                  EX_DIVIDEND_DATE: '2026-12-28 00:00:00',
+                  DIVIDENT_RATIO: 0.00956,
+                },
+              ],
+            },
+          });
+        }
+        if (url.includes('RPT_HKF10_INFO_DIVIDEND')) {
+          return jsonResponse({
+            result: {
+              data: [
+                {
+                  SECUCODE: '09888.HK',
+                  SECURITY_NAME_ABBR: '百度集团-W',
+                  ASSIGN_PERIOD: '特别分配',
+                  EX_DIVIDEND_DATE: '2026-12-29 00:00:00',
+                  DIVIDEND_DATE: '2027-01-29',
+                  PLAN_EXPLAIN: '每股派美元0.055元',
+                },
+              ],
+            },
+          });
+        }
+        return jsonResponse({}, 404);
+      },
+    });
+
+    const router = new ProviderRouter();
+    router.register(eastmoney);
+    const registry = createFullRegistry(createRouterFetchers(router));
+    const eventsCap = registry.get('research.events')!;
+
+    const res = await eventsCap.execute({
+      eventType: 'financial',
+      start: '2026-12-26',
+    });
+    expect(res.provenance.provider).toBe('eastmoney');
+    const eventItems = res.data as Array<{ symbol: string; type: string }>;
+    expect(eventItems).toHaveLength(3);
+    // Chronological order: 2026-12-28 (000596.SZ) -> 2026-12-29 (9888.HK normalized from 09888.HK!) -> 2027-04-26 (600519.SH)
+    expect(eventItems.map((e) => e.symbol)).toEqual(['000596.SZ', '9888.HK', '600519.SH']);
+    expect(eventItems.map((e) => e.type)).toEqual(['dividend', 'dividend', 'report']);
+
+    // Unsupported calendar subtype fails honestly so router can fail over or report unsupported.
+    const closedRes = await eastmoney.execute('research.events', { eventType: 'closed' });
+    expect(closedRes.ok).toBe(false);
+    if (!closedRes.ok) {
+      expect(closedRes.error.code).toBe('UNSUPPORTED_CAPABILITY');
+    }
+  });
+});

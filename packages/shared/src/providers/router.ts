@@ -87,6 +87,17 @@ export function inferInputMarket(input: unknown): string | undefined {
       return 'HK';
     }
   }
+  if (Array.isArray(input.symbols) && input.symbols.length > 0) {
+    const markets = new Set<string>();
+    for (const item of input.symbols) {
+      if (typeof item !== 'string' || !item.trim()) continue;
+      const single = inferInputMarket({ symbol: item });
+      if (!single) return undefined;
+      markets.add(single);
+      if (markets.size > 1) return undefined;
+    }
+    if (markets.size === 1) return [...markets][0];
+  }
   return undefined;
 }
 

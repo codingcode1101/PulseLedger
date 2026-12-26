@@ -437,8 +437,8 @@ const ResearchStat: React.FC<{ label: string; value: string }> = ({ label, value
 );
 
 const DECISION_TONE_CLASS: Record<DeltaTone, string> = {
-  positive: 'text-positive',
-  negative: 'text-negative',
+  positive: '!text-positive',
+  negative: '!text-negative',
   neutral: '',
 };
 
@@ -453,8 +453,10 @@ const DecisionRow: React.FC<{
     className={`folio-research-decision-row ${multiline ? 'folio-research-decision-row--multiline' : ''}`}
     data-testid={testId}
   >
-    <span>{label}</span>
-    <strong className={DECISION_TONE_CLASS[tone]}>{value}</strong>
+    <span className="shrink-0">{label}</span>
+    <strong className={`${multiline ? '' : '!max-w-none whitespace-nowrap'} ${DECISION_TONE_CLASS[tone]}`}>
+      {value}
+    </strong>
   </div>
 );
 

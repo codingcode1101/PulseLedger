@@ -25,6 +25,19 @@ export const events = {
   exposureNone: 'No upcoming symbol events match your current holdings or watchlist.',
   heldBadge: 'Held',
   watchedBadge: 'Watchlist',
+  filters: {
+    all: 'All',
+    report: 'Reports',
+    dividend: 'Dividends',
+  },
+  types: {
+    report: 'Report',
+    earnings: 'Earnings',
+    dividend: 'Dividend',
+    macrodata: 'Macro',
+    ipo: 'IPO',
+    financial: 'Financial',
+  },
   impact: {
     high: 'High impact',
     medium: 'Medium',
@@ -42,5 +55,10 @@ export const events = {
     consensus: 'Consensus',
     previous: 'Prior',
     rateConsensus: 'Rate est.',
+    reportPeriod: 'Period',
+    dividendPlan: 'Plan',
+    dividendYield: 'Yield',
+    recordDate: 'Record',
+    paymentDate: 'Pay date',
   },
 } satisfies NamespaceResource;

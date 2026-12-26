@@ -26,6 +26,19 @@ export const events = {
   exposureNone: '当前持仓与自选股暂无直接关联的近期事件。',
   heldBadge: '持仓',
   watchedBadge: '自选',
+  filters: {
+    all: '全部',
+    report: '财报披露',
+    dividend: '分红除权',
+  },
+  types: {
+    report: '财报',
+    earnings: '业绩',
+    dividend: '分红',
+    macrodata: '宏观',
+    ipo: '新股',
+    financial: '财务',
+  },
   impact: {
     high: '高影响',
     medium: '中等',
@@ -43,5 +56,10 @@ export const events = {
     consensus: '一致预期',
     previous: '前值',
     rateConsensus: '利率预期',
+    reportPeriod: '报告期',
+    dividendPlan: '分配方案',
+    dividendYield: '股息率',
+    recordDate: '登记日',
+    paymentDate: '派息日',
   },
 } satisfies SameKeysAs<typeof enEvents>;

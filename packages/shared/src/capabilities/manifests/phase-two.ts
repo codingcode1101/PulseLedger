@@ -228,13 +228,23 @@ export function createCompanyRatingsCapability(
     inputSchema: Type.Object({
       symbol: Type.String({ description: 'Stock symbol, e.g. NVDA.US', examples: ['NVDA.US'] }),
     }),
-    async execute(input, ctx) {
+    async execute(input, ctx, reportProvider) {
       const symbol = normalizeSymbol(input.symbol);
-      const rating = await fetchers.getInstitutionRating(symbol);
-      const target = rating.target !== undefined ? ` target $${rating.target.toFixed(2)}` : '';
+      const fetched = fetchers.getInstitutionRatingResult
+        ? await fetchers.getInstitutionRatingResult(symbol, ctx?.signal)
+        : undefined;
+      const rating = fetched?.data ?? await fetchers.getInstitutionRating(symbol);
+      if (fetched) reportProvider?.(fetched.provenance);
+      const ccy = rating.institutional?.currency;
+      const target =
+        rating.target !== undefined ? ` target ${formatMoney(rating.target, ccy)}` : '';
       return {
         data: rating,
-        provenance: { provider: 'longbridge', fetchedAt: (ctx?.now ?? Date.now)(), stale: false },
+        provenance: {
+          provider: fetched?.provenance.providerId ?? 'longbridge',
+          fetchedAt: (ctx?.now ?? Date.now)(),
+          stale: Boolean(fetched?.provenance.stale),
+        },
         summary: `Ratings for ${symbol}: consensus ${rating.recommend || 'n/a'}${target}.`,
       };
     },
@@ -338,17 +348,26 @@ export function createResearchEventsCapability(
       end: Type.Optional(Type.String({ description: 'End date (YYYY-MM-DD)' })),
       count: Type.Optional(Type.Number({ default: 100, minimum: 1, maximum: 1000 })),
     }),
-    async execute(input, ctx) {
-      const events = await fetchers.getCalendarEvents({
+    async execute(input, ctx, reportProvider) {
+      const options = {
         eventType: input.eventType,
         symbols: input.symbols,
         start: input.start,
         end: input.end,
         count: input.count,
-      });
+      };
+      const fetched = fetchers.getCalendarEventsResult
+        ? await fetchers.getCalendarEventsResult(options, ctx?.signal)
+        : undefined;
+      const events = fetched?.data ?? await fetchers.getCalendarEvents(options);
+      if (fetched) reportProvider?.(fetched.provenance);
       return {
         data: events,
-        provenance: { provider: 'longbridge', fetchedAt: (ctx?.now ?? Date.now)(), stale: false },
+        provenance: {
+          provider: fetched?.provenance.providerId ?? 'longbridge',
+          fetchedAt: (ctx?.now ?? Date.now)(),
+          stale: Boolean(fetched?.provenance.stale),
+        },
         summary: `${events.length} ${input.eventType} calendar events.`,
       };
     },

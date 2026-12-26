@@ -18,6 +18,10 @@ import {
   portfolioCacheAtom,
   watchlistAtom,
 } from '../../atoms';
+import {
+  manualPortfoliosAtom,
+  refreshManualPortfoliosAtom,
+} from '../../atoms/portfolioImportAtoms';
 import { useFinagentClient } from '../../client';
 import { mapUpcomingEvents, type UpcomingEventItem } from '../../atoms/todayAtoms';
 import { demoCalendarEvents } from '../../demo/demoData';
@@ -29,8 +33,11 @@ interface CalendarCapableMarket {
   getCalendarEvents?: (input: {
     eventType?: string;
     symbols?: string[];
+    count?: number;
   }) => Promise<ApiResult<CalendarEvent[]>>;
 }
+
+type EventCategoryFilter = 'financial' | 'report' | 'dividend';
 
 export type EventImpactTier = 'high' | 'medium';
 export type VolatilityOutlookLevel = 'elevated' | 'moderate' | 'calm';
@@ -164,9 +171,31 @@ function humanizeDataKey(
     consensus: 'events.dataFields.consensus',
     previous: 'events.dataFields.previous',
     rate_consensus: 'events.dataFields.rateConsensus',
+    report_period: 'events.dataFields.reportPeriod',
+    dividend_plan: 'events.dataFields.dividendPlan',
+    dividend_yield: 'events.dataFields.dividendYield',
+    record_date: 'events.dataFields.recordDate',
+    payment_date: 'events.dataFields.paymentDate',
   };
   const key = map[normalized];
   return key ? t(key) : rawType.replace(/_/g, ' ');
+}
+
+function humanizeEventType(
+  rawType: string,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string {
+  const normalized = (rawType ?? '').trim().toLowerCase();
+  const map: Record<string, string> = {
+    report: 'events.types.report',
+    earnings: 'events.types.earnings',
+    dividend: 'events.types.dividend',
+    macrodata: 'events.types.macrodata',
+    ipo: 'events.types.ipo',
+    financial: 'events.types.financial',
+  };
+  const key = map[normalized];
+  return key ? t(key) : rawType || t('events.event');
 }
 
 interface DayEventGroup {
@@ -211,7 +240,10 @@ export const EventsView: React.FC = () => {
   const watchlist = useAtomValue(watchlistAtom);
   const portfolioCache = useAtomValue(portfolioCacheAtom);
   const fetchPortfolio = useSetAtom(fetchPortfolioAtom);
+  const manualState = useAtomValue(manualPortfoliosAtom);
+  const refreshManualPortfolios = useSetAtom(refreshManualPortfoliosAtom);
 
+  const [category, setCategory] = useState<EventCategoryFilter>('financial');
   const [events, setEvents] = useState<UpcomingEventItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -222,7 +254,15 @@ export const EventsView: React.FC = () => {
     if (!portfolioCache.data && !portfolioCache.loading && !portfolioCache.failure) {
       void fetchPortfolio(client).catch(() => undefined);
     }
-  }, [client, fetchPortfolio, portfolioCache.data, portfolioCache.failure, portfolioCache.loading]);
+    void refreshManualPortfolios().catch(() => undefined);
+  }, [
+    client,
+    fetchPortfolio,
+    portfolioCache.data,
+    portfolioCache.failure,
+    portfolioCache.loading,
+    refreshManualPortfolios,
+  ]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -231,33 +271,85 @@ export const EventsView: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
+  const heldSymbols = useMemo(() => {
+    const set = new Set<string>();
+    // Include broker holdings when real (or when EventsView itself is rendering sample data).
+    if (!portfolioCache.isDemo || isDemo) {
+      for (const holding of portfolioCache.data?.holdings ?? []) {
+        if (holding.symbol) set.add(holding.symbol.toUpperCase());
+      }
+    }
+    for (const portfolio of manualState.portfolios) {
+      for (const holding of portfolio.holdings) {
+        if (holding.symbol) set.add(holding.symbol.toUpperCase());
+      }
+    }
+    return set;
+  }, [isDemo, manualState.portfolios, portfolioCache.data, portfolioCache.isDemo]);
+
+  const watchedSymbols = useMemo(
+    () => new Set(watchlist.map((sym) => sym.toUpperCase())),
+    [watchlist]
+  );
+
+  const trackedSymbolList = useMemo(() => {
+    const combined = new Set<string>([...heldSymbols, ...watchedSymbols]);
+    return [...combined];
+  }, [heldSymbols, watchedSymbols]);
+
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
-    setNowSec(Math.floor(Date.now() / 1000));
+    const currentNowSec = Math.floor(Date.now() / 1000);
+    setNowSec(currentNowSec);
     const calendar = client.market as unknown as CalendarCapableMarket;
     if (typeof calendar.getCalendarEvents !== 'function') {
       setIsDemo(true);
-      setEvents(mapUpcomingEvents(demoCalendarEvents(t)));
+      setEvents(mapUpcomingEvents(demoCalendarEvents(t), currentNowSec, 20));
       setLoading(false);
       return;
     }
     try {
-      const result = await calendar.getCalendarEvents({ eventType: 'financial' });
-      if (!result.ok || result.data.length === 0) {
+      const [broadResult, trackedResult] = await Promise.all([
+        calendar.getCalendarEvents({ eventType: category, count: 16 }),
+        trackedSymbolList.length > 0
+          ? calendar
+              .getCalendarEvents({
+                eventType: category,
+                symbols: trackedSymbolList.slice(0, 20),
+                count: 16,
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      const mergedById = new Map<string, CalendarEvent>();
+      if (trackedResult?.ok) {
+        for (const item of trackedResult.data) {
+          if (item?.id) mergedById.set(item.id, item);
+        }
+      }
+      if (broadResult.ok) {
+        for (const item of broadResult.data) {
+          if (item?.id && !mergedById.has(item.id)) mergedById.set(item.id, item);
+        }
+      }
+
+      const merged = [...mergedById.values()];
+      if ((!broadResult.ok && !trackedResult?.ok) || merged.length === 0) {
         setIsDemo(true);
-        setEvents(mapUpcomingEvents(demoCalendarEvents(t)));
+        setEvents(mapUpcomingEvents(demoCalendarEvents(t), currentNowSec, 20));
       } else {
         setIsDemo(false);
-        setEvents(mapUpcomingEvents(result.data));
+        setEvents(mapUpcomingEvents(merged, currentNowSec, 24));
       }
     } catch {
       setIsDemo(true);
-      setEvents(mapUpcomingEvents(demoCalendarEvents(t)));
+      setEvents(mapUpcomingEvents(demoCalendarEvents(t), currentNowSec, 20));
     } finally {
       setLoading(false);
     }
-  }, [client, t]);
+  }, [category, client, t, trackedSymbolList]);
 
   useEffect(() => {
     void refresh();
@@ -271,19 +363,6 @@ export const EventsView: React.FC = () => {
 
   const dayGroups = useMemo(() => groupEventsByDay(events), [events]);
   const outlook = useMemo(() => computeVolatilityOutlook(events, nowSec), [events, nowSec]);
-
-  const heldSymbols = useMemo(() => {
-    const set = new Set<string>();
-    for (const holding of portfolioCache.data?.holdings ?? []) {
-      if (holding.symbol) set.add(holding.symbol.toUpperCase());
-    }
-    return set;
-  }, [portfolioCache.data]);
-
-  const watchedSymbols = useMemo(
-    () => new Set(watchlist.map((sym) => sym.toUpperCase())),
-    [watchlist]
-  );
 
   const exposedEvents = useMemo(() => {
     return events
@@ -341,10 +420,42 @@ export const EventsView: React.FC = () => {
               <div className="folio-eyebrow">{t('events.upcomingEyebrow')}</div>
               <h2>{t('events.upcomingTitle')}</h2>
             </div>
-            <span className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="inline-flex rounded-[6px] border border-border bg-surface-muted/60 p-0.5"
+                role="tablist"
+                data-testid="events-category-tabs"
+              >
+                {(
+                  [
+                    { id: 'financial', label: t('events.filters.all') },
+                    { id: 'report', label: t('events.filters.report') },
+                    { id: 'dividend', label: t('events.filters.dividend') },
+                  ] as const
+                ).map((tab) => {
+                  const active = category === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-testid={`events-filter-${tab.id}`}
+                      onClick={() => setCategory(tab.id)}
+                      className={`rounded-[4px] px-2.5 py-1 !text-[11px] font-medium leading-none transition-colors ${
+                        active
+                          ? 'bg-surface text-foreground shadow-xs'
+                          : 'text-foreground/54 hover:text-foreground'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
               {isDemo && <DemoBadge />}
               <span className="folio-count-badge">{events.length || '—'}</span>
-            </span>
+            </div>
           </div>
 
           {state === 'loading' && <SectionState kind="loading" message={t('events.loading')} />}
@@ -401,7 +512,7 @@ export const EventsView: React.FC = () => {
                                 {t(`events.impact.${impact}`)}
                               </span>
                               <span className="folio-event-type">
-                                {event.type || t('events.event')}
+                                {humanizeEventType(event.type, t)}
                               </span>
                               {event.symbol && (
                                 <span className="folio-event-symbol">{event.symbol}</span>
@@ -420,10 +531,10 @@ export const EventsView: React.FC = () => {
                                     key={`${item.type}-${idx}`}
                                     className="inline-flex items-center gap-1 rounded border border-border bg-surface-muted/70 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/74"
                                   >
-                                    <span className="font-sans text-foreground/48">
+                                    <span className="shrink-0 whitespace-nowrap font-sans text-foreground/48">
                                       {humanizeDataKey(item.type, t)}:
                                     </span>
-                                    <span>{item.value}</span>
+                                    <span className="truncate max-w-[14rem]">{item.value}</span>
                                   </span>
                                 ))}
 

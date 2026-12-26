@@ -101,9 +101,17 @@ export interface RouterCapabilityFetchers {
     report?: string
   ) => Promise<ProviderResult<FinancialReport>[]>;
   getInstitutionRating: (symbol: string) => Promise<InstitutionRating>;
+  getInstitutionRatingResult: (
+    symbol: string,
+    signal?: AbortSignal
+  ) => Promise<CapabilityFetchResult<InstitutionRating>>;
   getDividends: (symbol: string) => Promise<DividendRecord[]>;
   getEpsForecasts: (symbol: string) => Promise<EpsForecast[]>;
   getCalendarEvents: (options: GetCalendarEventsOptions) => Promise<CalendarEvent[]>;
+  getCalendarEventsResult: (
+    options: GetCalendarEventsOptions,
+    signal?: AbortSignal
+  ) => Promise<CapabilityFetchResult<CalendarEvent[]>>;
   getAccountPositions: () => Promise<Holding[]>;
   getAssets: (currency?: string) => Promise<AccountAssets[]>;
   getCashFlow: (options?: GetCashFlowOptions) => Promise<CashFlowRecord[]>;
@@ -248,11 +256,15 @@ export function createRouterFetchers(
       router.executeAll<FinancialReport>('company.financials', bindSymbolInput(symbol, { kind, report }, resolve)),
     getInstitutionRating: (symbol) =>
       fetch(router, 'company.ratings', bindSymbolInput(symbol, {}, resolve)),
+    getInstitutionRatingResult: (symbol, signal) =>
+      fetchResult(router, 'company.ratings', bindSymbolInput(symbol, {}, resolve), signal),
     getDividends: (symbol) =>
       fetch(router, 'company.dividends', bindSymbolInput(symbol, {}, resolve)),
     getEpsForecasts: (symbol) =>
       fetch(router, 'company.earnings', bindSymbolInput(symbol, {}, resolve)),
     getCalendarEvents: (options) => fetch(router, 'research.events', options),
+    getCalendarEventsResult: (options, signal) =>
+      fetchResult(router, 'research.events', options, signal),
     getAccountPositions: () => fetch(router, 'portfolio.positions', {}),
     getAssets: (currency) => fetch(router, 'portfolio.assets', { currency }),
     getCashFlow: (options) => fetch(router, 'portfolio.cashFlow', { options }),

@@ -98,9 +98,17 @@ export interface CapabilityFetchers {
     signal?: AbortSignal
   ) => Promise<CapabilityFetchResult<FinancialReport>>;
   getInstitutionRating: (symbol: string) => Promise<InstitutionRating>;
+  getInstitutionRatingResult?: (
+    symbol: string,
+    signal?: AbortSignal
+  ) => Promise<CapabilityFetchResult<InstitutionRating>>;
   getDividends: (symbol: string) => Promise<DividendRecord[]>;
   getEpsForecasts: (symbol: string) => Promise<EpsForecast[]>;
   getCalendarEvents: (options: GetCalendarEventsOptions) => Promise<CalendarEvent[]>;
+  getCalendarEventsResult?: (
+    options: GetCalendarEventsOptions,
+    signal?: AbortSignal
+  ) => Promise<CapabilityFetchResult<CalendarEvent[]>>;
   getAccountPositions: () => Promise<Holding[]>;
   getAssets: (currency?: string) => Promise<AccountAssets[]>;
   getCashFlow: (options?: GetCashFlowOptions) => Promise<CashFlowRecord[]>;
