@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="PulseLedger — 本地优先的港/A/美跨市场 AI 投资研究与财务账本工作台交互展示站（免 CLI 双源行情、5 年年报均值基准、券商目标价去重与 HHI 组合风控）"
+    />
+    <title>PulseLedger · 跨市场 AI 投资研究与财务账本工作台</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="badge-live"><span class="dot"></span>离线交互展示站</span>
+          <span class="topbar-note">快照来自 Windows Electron 实机免 CLI 运行（2026-12）</span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" id="btn-arch" class="btn btn-primary">架构与提交导览</button>
+          <a
+            class="btn"
+            href="https://github.com/codingcode1101/PulseLedger"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub 源码 ↗
+          </a>
+        </div>
+      </header>
+
+      <div class="workspace">
+        <aside class="sidebar">
+          <div class="brand">
+            <div class="brand-mark">PL</div>
+            <div>
+              <h1>PulseLedger</h1>
+              <p>Cross-Market Research Desk</p>
+            </div>
+          </div>
+
+          <nav class="nav" aria-label="视图切换">
+            <button type="button" class="nav-item active" data-tab="research">
+              <span>研究工作台 &amp; 5Y 基准</span>
+              <span class="pill">Ratings</span>
+            </button>
+            <button type="button" class="nav-item" data-tab="calendar">
+              <span>港/A 股真实日历</span>
+              <span class="pill sky">Events</span>
+            </button>
+            <button type="button" class="nav-item" data-tab="lab">
+              <span>路由容灾 &amp; HHI 风控</span>
+              <span class="pill green">Lab</span>
+            </button>
+          </nav>
+
+          <section class="side-block">
+            <div class="side-title">实机验证基线</div>
+            <div class="kv"><span>东财免 CLI 能力</span><strong>10 项</strong></div>
+            <div class="kv"><span>腾讯财经备源</span><strong>6 项</strong></div>
+            <div class="kv"><span>i18n 键位一致性</span><strong>1,652 ≡ 1,652</strong></div>
+            <div class="kv"><span>烟雾评测集</span><strong>15 / 15</strong></div>
+            <div class="kv"><span>二开增量</span><strong>55 文件 / +8,280</strong></div>
+          </section>
+
+          <section class="side-block side-links">
+            <div class="side-title">作品集系列</div>
+            <a href="https://localmind-leo.pages.dev/" target="_blank" rel="noopener noreferrer">LocalMind ↗</a>
+            <a href="https://kitecode-leo.pages.dev/" target="_blank" rel="noopener noreferrer">KiteCode ↗</a>
+            <a href="https://github.com/helsome/folio" target="_blank" rel="noopener noreferrer">上游 helsome/folio ↗</a>
+          </section>
+        </aside>
+
+        <main class="main">
+          <!-- Tab 1: Research Workspace & 5Y Benchmark & Target Dedup -->
+          <section id="tab-research" class="tab-panel active">
+            <div class="panel-head">
+              <div>
+                <h2>研究工作台 · 5 年均值基准与目标价去重</h2>
+                <p>切换标的体验年报口径 vs 报告期口径，并对比「原始研报重复计权」与「一机构一票去重」。</p>
+              </div>
+              <div class="seg" id="symbol-switcher" role="group" aria-label="标的切换">
+                <button type="button" class="seg-btn active" data-symbol="600519.SH">600519.SH 贵州茅台</button>
+                <button type="button" class="seg-btn" data-symbol="0700.HK">0700.HK 腾讯控股</button>
+              </div>
+            </div>
+
+            <div class="asset-hero" id="asset-hero"></div>
+
+            <div class="grid-2">
+              <article class="card">
+                <div class="card-head">
+                  <div>
+                    <span class="kicker">核心指标与历史基准</span>
+                    <h3>当前值 vs 多期均值偏离度</h3>
+                  </div>
+                  <div class="seg seg-sm" id="cadence-switcher">
+                    <button type="button" class="seg-btn active" data-cadence="af">年报 (af)</button>
+                    <button type="button" class="seg-btn" data-cadence="qf">报告期 (qf)</button>
+                  </div>
+                </div>
+                <div id="benchmark-container"></div>
+                <p class="card-foot" id="benchmark-note"></p>
+              </article>
+
+              <article class="card">
+                <div class="card-head">
+                  <div>
+                    <span class="kicker">机构一致预期模拟器</span>
+                    <h3>一机构一票目标价去重</h3>
+                  </div>
+                  <label class="toggle">
+                    <input type="checkbox" id="toggle-dedup" checked />
+                    <span>按机构去重</span>
+                  </label>
+                </div>
+                <div id="target-summary" class="target-strip"></div>
+                <div id="broker-table-wrap"></div>
+                <p class="card-foot">
+                  规则：以 <code>orgCode || orgSName</code> 归并，仅保留每家机构最新一期有效评级与目标价，避免多次跟踪发报导致旧价重复计权。
+                </p>
+              </article>
+            </div>
+          </section>
+
+          <!-- Tab 2: Live CN/HK Corporate Calendar -->
+          <section id="tab-calendar" class="tab-panel">
+            <div class="panel-head">
+              <div>
+                <h2>港 / A 股财报预约披露与分红除权日历</h2>
+                <p>还原东财三路真实接口合并后的分类筛选、UTC+08:00 时点锚定与持仓敞口高亮。</p>
+              </div>
+              <div class="seg" id="event-filter">
+                <button type="button" class="seg-btn active" data-filter="all">全部</button>
+                <button type="button" class="seg-btn" data-filter="report">财报披露</button>
+                <button type="button" class="seg-btn" data-filter="dividend">分红除权</button>
+              </div>
+            </div>
+
+            <div class="grid-cal">
+              <article class="card">
+                <div class="card-head">
+                  <div>
+                    <span class="kicker">东财 DataCenter 真实字段快照</span>
+                    <h3>即将发生事件</h3>
+                  </div>
+                  <span class="pill" id="cal-count">—</span>
+                </div>
+                <div id="calendar-list" class="cal-list"></div>
+              </article>
+
+              <aside class="card card-muted">
+                <div class="card-head">
+                  <div>
+                    <span class="kicker">催化与敞口监控</span>
+                    <h3>持仓与自选关联</h3>
+                  </div>
+                </div>
+                <p class="muted-text">当前演示组合：<code>600519.SH</code>、<code>600036.SH</code>、<code>300750.SZ</code></p>
+                <div id="exposure-list" class="exposure-list"></div>
+                <div class="callout">
+                  <strong>时点锚定说明：</strong>除权除息锚定 <code>09:30+08:00</code>，定期财报预约披露锚定 <code>18:00+08:00</code>，避免交易日盘中将当日事件误判为过期。
+                </div>
+              </aside>
+            </div>
+          </section>
+
+          <!-- Tab 3: Router Failover & HHI Portfolio Risk Lab -->
+          <section id="tab-lab" class="tab-panel">
+            <div class="panel-head">
+              <div>
+                <h2>多市场智能路由 &amp; HHI 组合风控实验台</h2>
+                <p>实时模拟市场预筛跳过美股源、东财 503 故障转移至腾讯备源，以及调整持仓权重观察 HHI 与等效持仓数。</p>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <article class="card">
+                <div class="card-head">
+                  <div>
+                    <span class="kicker">ProviderRouter 仿真</span>
+                    <h3>多市场预筛与故障转移</h3>
+                  </div>
+                </div>
+                <div class="lab-controls">
+                  <div class="seg seg-sm" id="router-symbol">
+                    <button type="button" class="seg-btn active" data-rsym="600519.SH">600519.SH</button>
+                    <button type="button" class="seg-btn" data-rsym="0700.HK">0700.HK</button>
+                    <button type="button" class="seg-btn" data-rsym="AAPL.US">AAPL.US</button>
+                  </div>
+                  <label class="toggle">
+                    <input type="checkbox" id="toggle-em-503" />
+                    <span>注入东财 503 故障</span>
+                  </label>
+                </div>
+                <div id="router-trace" class="trace-box"></div>
+              </article>
+
+              <article class="card">
+                <div class="card-head">
+                  <div>
+                    <span class="kicker">PortfolioRiskPanel 计算器</span>
+                    <h3>HHI 集中度与等效持仓数 (1/HHI)</h3>
+                  </div>
+                  <span id="hhi-tier-badge" class="tier-badge">—</span>
+                </div>
+                <div class="hhi-metrics" id="hhi-metrics"></div>
+                <div id="hhi-sliders" class="slider-list"></div>
+                <p class="card-foot">
+                  机构阈值：<code>HHI &lt; 0.15</code> 分散 · <code>0.15–0.25</code> 适中 · <code>&gt; 0.25</code> 集中。初始值对应实机截图 <code>06-portfolio-hhi-risk.png</code> 的 4 只 A 股手动组合。
+                </p>
+              </article>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- 架构与提交导览 Modal -->
+    <div id="arch-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="arch-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3 id="arch-title">PulseLedger · 架构闭环与 5 个二开提交</h3>
+          <button type="button" id="btn-close-arch" class="btn btn-sm">关闭</button>
+        </div>
+        <pre class="arch-ascii">[1. 多市场预筛路由]  inferInputMarket (SH/SZ/HK/US + symbols[]) → 跳过不匹配源、不误触发熔断
+         │
+         ▼
+[2. 免 CLI 双源层]   Eastmoney 主源 (10 项能力) + Tencent Finance 备源 (6 项能力 · GB18030)
+         │
+         ▼
+[3. 金融口径校准]    手→股换算 · UTC+08:00 时点锚定 · 5Y 年报均值/bps · 一机构一票目标价去重
+         │
+         ▼
+[4. 可信研究 UI]     三表多期账本 · 目标价/隐含空间 · 核验来源计数 · 事件敞口监控 · HHI 风控</pre>
+        <div class="commit-list">
+          <div><code>faf96c9</code> 新增东财与腾讯港/A 股免 CLI 双数据源并补齐多市场路由血缘</div>
+          <div><code>3f4bc08</code> 补齐港/A 股三表财报与双源新闻能力并打通对比筛选与深度研究</div>
+          <div><code>9afbc3b</code> 升级证券工作台三大财务报表多期账本并修复 Windows CLI 错误提示</div>
+          <div><code>b59315d</code> 补齐研究估值五年均值基准表、目标价核验、事件分级与组合 HHI 风险指标</div>
+          <div><code>0b7053a</code> 补齐东财港/A 股免 CLI 机构评级目标价与财报分红日历双能力</div>
+        </div>
+        <p class="modal-note">
+          致谢：基于开源项目 <a href="https://github.com/helsome/folio" target="_blank" rel="noopener noreferrer">helsome/folio</a>（<code>e42e927</code>）二开。上游未包含 <code>LICENSE</code> 文件，本展示站仅用于个人作品集展示与技术交流。
+        </p>
+      </div>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
