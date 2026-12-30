@@ -19,6 +19,12 @@
 **👉 [点击直达在线交互展示站：https://pulseledger-leo.pages.dev/](https://pulseledger-leo.pages.dev/)**  
 <sub>免安装、免 API Key、免装长桥 CLI，直接在浏览器内体验 **三表多期账本**、**5 年年报均值与 bps 偏离度表**、**机构目标价去重模拟器**、**港/A 股真实财报与分红日历** 以及 **HHI 集中度与等效持仓风控面板**（源码见 <a href="./showcase"><code>./showcase</code></a>）</sub>
 
+<br/>
+
+[![PulseLedger Live Demo Preview](./docs/demo/pulseledger-preview.gif)](https://github.com/codingcode1101/PulseLedger/raw/main/docs/demo/pulseledger-demo.mp4)
+
+<sub>点击上方预览动图查看/下载完整 1080p 50s 演示视频（含环境音，`docs/demo/pulseledger-demo.mp4`）</sub>
+
 </div>
 
 ---

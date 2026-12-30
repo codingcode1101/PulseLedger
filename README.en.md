@@ -19,6 +19,12 @@ Evolved from [helsome/folio](https://github.com/helsome/folio) (`e42e927`) · 5 
 **👉 [Open Live Showcase: https://pulseledger-leo.pages.dev/](https://pulseledger-leo.pages.dev/)**  
 <sub>No install, no API key, no Longbridge CLI required. Explore the **3-statement ledger**, **5Y annual benchmark (`bps` deltas)**, **broker target-price deduplication lab**, **CN/HK dividend & disclosure calendar**, and **HHI effective-holdings risk panel** directly in your browser (source: <a href="./showcase"><code>./showcase</code></a>).</sub>
 
+<br/>
+
+[![PulseLedger Live Demo Preview](./docs/demo/pulseledger-preview.gif)](https://github.com/codingcode1101/PulseLedger/raw/main/docs/demo/pulseledger-demo.mp4)
+
+<sub>Click the preview above to watch/download the full 1080p 50s demo video with ambient audio (<code>docs/demo/pulseledger-demo.mp4</code>)</sub>
+
 </div>
 
 ---
